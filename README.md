@@ -13,10 +13,12 @@ roulette that eats your day.
 
 [![Release](https://img.shields.io/github/v/release/XiONDiGiTaL/Kryvex?style=flat-square&label=release&color=38BDF8)](https://github.com/XiONDiGiTaL/Kryvex/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/XiONDiGiTaL/Kryvex/total?style=flat-square&label=downloads&color=2DD4BF)](https://github.com/XiONDiGiTaL/Kryvex/releases)
+[![CI](https://github.com/XiONDiGiTaL/Kryvex/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/XiONDiGiTaL/Kryvex/actions/workflows/ci.yml)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-9AA6B5?style=flat-square)](#install-on-windows)
 [![License](https://img.shields.io/badge/license-MIT-38BDF8?style=flat-square)](LICENSE)
 [![Web client](https://img.shields.io/badge/web-client-F2C94C?style=flat-square)](https://xiondigital.net/Kryvex/)
 [![Stars](https://img.shields.io/github/stars/XiONDiGiTaL/Kryvex?style=flat-square&label=stars&color=F2C94C)](https://github.com/XiONDiGiTaL/Kryvex/stargazers)
+[![Last commit](https://img.shields.io/github/last-commit/XiONDiGiTaL/Kryvex?style=flat-square&label=last%20commit&color=9AA6B5)](https://github.com/XiONDiGiTaL/Kryvex/commits/main)
 
 **[Download](#install-on-windows) · [What it does](#what-kryvex-gives-you) · [A look inside](#a-look-inside) · [Themes](#the-workspace-looks-like-you) · [Privacy](#privacy-by-construction) · [Documentation](#documentation)**
 
