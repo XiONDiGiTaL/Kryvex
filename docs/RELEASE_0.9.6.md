@@ -116,8 +116,8 @@ Produced by the Release workflow on the `v0.9.6` tag
 
 | File | Size | SHA-256 |
 | --- | --- | --- |
-| `Kryvex-Setup-0.9.6-x64.exe` | recorded after the cut | recorded after the cut |
-| `Kryvex-Portable-0.9.6-x64.exe` | recorded after the cut | recorded after the cut |
+| `Kryvex-Setup-0.9.6-x64.exe` | 138,346,796 B | `030ad11cedcb8b1ae30a94f256dc2716ca8f478800a2fc39d6058d0a9b3ff65b` |
+| `Kryvex-Portable-0.9.6-x64.exe` | 138,103,013 B | `7c3a7ec94abafd8894b933dec8c767a1e40eeff10e868c96743af6680d7edd87` |
 
 `pnpm release:sync` copies both sizes and digests into this table and into
 `PROJECT_STATUS.md` from the release's own asset facts, so neither is typed from a

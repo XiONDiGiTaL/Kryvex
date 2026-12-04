@@ -28,11 +28,19 @@ mark use the name. The identity is fully tokenized, so a rename is cheap. No
 domain purchase, store listing or paid brand spend without counsel clearance.
 See `docs/ENGINEERING_DECISIONS.md` (ED-002). Gatherium is the fallback name.
 
-## Prepared (2026-12-04, 0.9.6)
+## Released (2026-12-04, 0.9.6)
 
-`package.json` is at **0.9.6**, its record exists and its installer wizard capture
-is committed, but nothing is published: no tag has been pushed. `main` carries
-this version; `releases/latest` still answers `v0.9.5-hotfix.11`.
+The `v0.9.6` tag ran the Release workflow and published a stable
+release, not a draft or a prerelease, at 2026-12-04T20:14:04Z.
+`releases/latest` answers `v0.9.6`.
+
+| File | Size | SHA-256 |
+| --- | --- | --- |
+| `Kryvex-Setup-0.9.6-x64.exe` | 138,346,796 B | `030ad11cedcb8b1ae30a94f256dc2716ca8f478800a2fc39d6058d0a9b3ff65b` |
+| `Kryvex-Portable-0.9.6-x64.exe` | 138,103,013 B | `7c3a7ec94abafd8894b933dec8c767a1e40eeff10e868c96743af6680d7edd87` |
+
+`SHA256SUMS.txt` (189 B) travels with them and matches both digests, so
+the in-app updater accepts this release.
 
 The batch is the media dock finally obeying an explicit pause. Pause and Play are
 resolved commands now rather than a blind click on a toggle whose state can be
