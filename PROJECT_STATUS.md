@@ -28,12 +28,19 @@ mark use the name. The identity is fully tokenized, so a rename is cheap. No
 domain purchase, store listing or paid brand spend without counsel clearance.
 See `docs/ENGINEERING_DECISIONS.md` (ED-002). Gatherium is the fallback name.
 
-## Prepared (2026-11-27, 0.9.5-hotfix.11)
+## Released (2026-12-04, 0.9.5-hotfix.11)
 
-`package.json` is at **0.9.5-hotfix.11**, its record exists and its installer
-wizard capture is committed, but nothing is published: no tag has been pushed.
-`main` carries this version; `releases/latest` still answers
-`v0.9.5-hotfix.10`.
+The `v0.9.5-hotfix.11` tag ran the Release workflow and published a stable
+release, not a draft or a prerelease, at 2026-12-04T03:26:52Z.
+`releases/latest` answers `v0.9.5-hotfix.11`.
+
+| File | Size | SHA-256 |
+| --- | --- | --- |
+| `Kryvex-Setup-0.9.5-hotfix.11-x64.exe` | 138,343,984 B | `f910f7029826195ee9e7e70b661fade6bf96aa0ae3d0922009bca93a85efedcc` |
+| `Kryvex-Portable-0.9.5-hotfix.11-x64.exe` | 138,100,122 B | `1a506722dd56edcbc3cd773e3fd1770ce97b9d5ad74060a583c858a5b7720260` |
+
+`SHA256SUMS.txt` (209 B) travels with them and matches both digests, so
+the in-app updater accepts this release.
 
 The batch is the one the context menus were missing. Right-clicking a page now
 offers what a browser's menu offers — copy, cut and paste, back and forward, a
