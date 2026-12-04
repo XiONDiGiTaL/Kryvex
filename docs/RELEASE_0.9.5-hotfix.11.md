@@ -14,6 +14,12 @@ actions. Around it, the same weeks carry the palette's search, the service sign-
 return leg, the Activity Center, stylesheet theming for a service, and the phone
 link's firewall scope.
 
+The 67 is every commit that reached `main` in that window, not only the ones with
+a section below. One of them, `e95009c`, is the commit that finished
+0.9.5-hotfix.10's paperwork: it sits inside the range only because the previous
+tag does not contain it, and it is counted here rather than presented as new
+work.
+
 > **Nothing on `main` is live until this tag runs the Release workflow.** The
 > `windows` job builds the two installers and attaches them to the release; the
 > web job publishes the renderer to `gh-pages`, and no push to `main` publishes
@@ -86,6 +92,19 @@ rule's scope. `64067bf` quotes the remote list, which `netsh` was truncating;
 the form Windows stores it. `2a72c25` verifies the scope against a real Windows
 Firewall, `867a242` records the four bugs that pass found, and `8b1b841` keeps it
 available as an opt-in CI job because it needs a machine with the firewall.
+`92a6a68` then corrected the three places that still described a `netsh` command
+line — a field note in LINK.md and two comments beside the parser and the rule
+builder — to the cmdlets the writer has called since it changed.
+
+### Paths read as paths (`electron/disk-rules.ts`, `electron/model-rules.ts`)
+
+`11ef4ed` fixed the two guards that decide what may be deleted and what may be
+installed. They resolved every path with Node's platform implementation, so
+anywhere but Windows a drive root was read as one relative name: the root was
+never a root, and a file inside it was never inside it. Choosing the
+implementation from the value keeps both guards identical on Windows, makes the
+same rules hold everywhere else, and removed the seven Linux-only failures in
+their tests.
 
 ### Copy
 
@@ -109,6 +128,15 @@ Three fixes to the machinery that decides whether any of this is real:
   no longer claims `accepted` on a click Electron's dialog ignores, and waits for
   the window to close.
 - `5f567f9` stops the record gate demanding two releases in the README at once.
+
+### The audit in front of the integration layer (`docs/INTEGRATION_AUDIT.md`)
+
+`65329a1` is a document rather than a feature: the verified inventory of what
+Kryvex already had, the features a proposed integration layer would have
+duplicated, and the four constraints that had to be settled first — where the
+search index lives, hibernation against keep-alive, notification capture against
+double toasts, and restore against the live state — with Universal Search named as
+the first milestone.
 
 ### Legal
 

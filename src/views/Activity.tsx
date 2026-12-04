@@ -62,7 +62,7 @@ export function Activity({
           {entries.length > 0 ? (
             <button className="btn ghost small" onClick={() => onClear(filter ?? undefined)}>
               <Icon name="trash" size={14} />
-              {selected ? t('Clear this module') : t('Clear')}
+              {selected ? t('Clear this module') : t('Clear activity')}
             </button>
           ) : null}
         </div>
@@ -100,7 +100,9 @@ export function Activity({
             />
             {t('Notifications')}
           </label>
-          {selected.notifications === false ? <span className="mono">{t('Muted')}</span> : null}
+          {selected.notifications === false ? (
+            <span className="mono">{t('Module muted')}</span>
+          ) : null}
         </div>
       ) : null}
 

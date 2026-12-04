@@ -1,7 +1,7 @@
 
 # Kryvex Legal Policies
 
-**Last updated:** November 7, 2026
+**Last updated:** December 4, 2026
 
 ## Privacy Policy
 
@@ -26,8 +26,11 @@ Kryvex does not operate servers that collect or store user activity. Information
 
 - Standard network requests made directly by websites and services accessed through Kryvex.
 - Filter-list downloads from publicly available EasyList and uBlock Origin sources when Shield updates its filtering rules.
+- Update checks against GitHub's public releases API for `XiONDiGiTaL/Kryvex`, and the installer or portable build GitHub serves when the user accepts an update. A check carries no account identifier, no machine identifier and no usage data.
+- One-time downloads of reviewed model and speech artifacts — Vexium Core, the Whisper models and the whisper.cpp server — from Hugging Face or from a pinned GitHub release. Each file must match a SHA-256 recorded in the application before it is kept, and nothing about the user is sent with the request.
+- GitHub lookups made when a link is sent to a Vexium channel: a repository search, a repository and its README, or an issue or pull request with a few comments. These are public API requests carrying no account or device identifier.
 
-Kryvex does not proxy, log, or independently inspect ordinary website traffic.
+Kryvex does not proxy, log, or independently inspect ordinary website traffic, and no request in the list above reports what the user does inside the application.
 
 ### Third-Party Services
 
@@ -49,7 +52,7 @@ These measures provide additional privacy protection but do not guarantee anonym
 
 ### Children's Privacy
 
-Kryvex is not designed or marketed specifically for children. The application does not knowingly collect personal information from children.
+Kryvex is intended for users aged 13 or older, or the minimum age at which a person may consent to online services in their own country where that age is higher. It is not designed or marketed for younger children, and it must not be used by them. The application does not knowingly collect personal information from children.
 
 ### Data Deletion
 
@@ -82,6 +85,16 @@ Kryvex does not claim ownership of, or grant rights to, third-party content. Acc
 Kryvex includes browser functionality and a BitTorrent client. It does not bundle or distribute media files, game ROMs, encryption keys, or links to unauthorized copyrighted material.
 
 Users are solely responsible for ensuring that any content they download, access, share, or distribute is legally obtained and used in accordance with applicable copyright laws.
+
+### Copyright Notices
+
+Kryvex does not host, store, or distribute third-party media, and it operates no service that holds content on a user's behalf. If you believe that material distributed with Kryvex itself — the application, its documentation, or its release assets — infringes your copyright or another right, send a notice to [info@xiondigital.net](mailto:info@xiondigital.net) identifying the work, the exact material and where it appears, and a way to reach you. Notices are reviewed, and material under the distributor's control that is found to infringe is removed or disabled.
+
+Material served by a third-party website or service is that provider's to remove, and a notice about it should go to that provider as well.
+
+### Governing Law
+
+These terms are governed by the laws of the country in which the distributor is established, without regard to its conflict-of-law rules. A user who is a consumer keeps the protection of the mandatory consumer law of the country where they live and may bring a claim in their local courts; nothing in these terms removes that right.
 
 ### Third-Party Client Modifications
 
@@ -153,6 +166,6 @@ Kryvex does not maintain a remote user-data repository. Application data remains
 
 ## Business Information
 
-**Distributor:** [xiondigital](https://github.com/xiondigital)
+**Distributor:** [XiONDiGiTaL](https://github.com/XiONDiGiTaL)
 
 **Contact:** [info@xiondigital.net](mailto:info@xiondigital.net)

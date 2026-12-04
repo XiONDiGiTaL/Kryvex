@@ -141,7 +141,7 @@ export const pageMenuCopy: Record<'es' | 'de' | 'fr', Record<string, string>> = 
     'That page is no longer open.': 'Cette page n’est plus ouverte.',
     Duplicate: 'Dupliquer',
     'Pin tab': 'Épingler l’onglet',
-    'Unpin tab': 'Détacher l’onglet',
+    'Unpin tab': 'Désépingler',
     'Mute tab': 'Couper le son de l’onglet',
     'Unmute tab': 'Rétablir le son de l’onglet',
     'Close others': 'Fermer les autres',
