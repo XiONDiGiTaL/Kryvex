@@ -149,7 +149,9 @@ The intent is written back on `dom-ready`, after `did-navigate` and into every
 frame of the guest, so a page that navigates or an embedded player that loads
 late comes up paused. The frame's copy is what holds a player that lives in its
 own document: a `play` guard in the top document cannot see it. The volume and
-repeat guard is still written into the guest's own document only.
+repeat guard is written into every frame for the same reason, and a frame that
+loads later is caught on `did-frame-finish-load`, so an embedded player follows
+the dock's volume and loops when repeat is on.
 
 Play clears the intent before it touches the page, so nothing an earlier pause
 installed can cancel the playback the user asked for.

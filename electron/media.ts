@@ -94,11 +94,13 @@ class MediaTracker {
       }, 1200);
     });
     // An embedded player loads in its own frame, and the top document's guard
-    // cannot see it. Each frame gets the same lock once it has a document.
+    // cannot see it. A frame that arrives later gets the same lock and the same
+    // volume and repeat guard as the rest of the page.
     contents.on('did-frame-finish-load', () => {
-      if (!this.isPausedPartition(contents)) return;
       setTimeout(() => {
-        if (!contents.isDestroyed()) void this.syncPauseLock(contents);
+        if (contents.isDestroyed()) return;
+        void this.applyGuard(contents);
+        if (this.isPausedPartition(contents)) void this.syncPauseLock(contents);
       }, 300);
     });
     contents.on('destroyed', () => {
@@ -243,9 +245,10 @@ class MediaTracker {
    * Runs one script in the guest's document and in every frame it holds.
    *
    * A page that embeds its player in a frame (a blog with a video, a service
-   * with a separate player pane) owns no media in the top document, so the lock
-   * and the transport have to be written into each frame. The main frame's
-   * answer is the one that counts; a frame that is mid-navigation is skipped.
+   * with a separate player pane) owns no media in the top document, so the lock,
+   * the transport and the volume and repeat guard have to be written into each
+   * frame. The main frame's answer is the one that counts; a frame that is
+   * mid-navigation is skipped.
    */
   private async run(contents: WebContents, script: string): Promise<boolean> {
     let answered = false;
@@ -306,14 +309,10 @@ class MediaTracker {
     // Nothing is injected until the user changes something, so a page keeps
     // its own volume and its own looping until Kryvex is asked to interfere.
     if (!this.pageTouched || contents.isDestroyed()) return;
-    try {
-      await contents.executeJavaScript(
-        dockGuardScript(this.pageVolume, this.pageRepeat),
-        true,
-      );
-    } catch {
-      /* a guest between navigations gets it on its next dom-ready */
-    }
+    // A player inside a frame is a document of its own, so the guard has to be
+    // written into each one, exactly like the pause lock. A guest between
+    // navigations gets it on its next dom-ready or frame load.
+    await this.run(contents, dockGuardScript(this.pageVolume, this.pageRepeat));
   }
 
   private ensureTimer(contents: WebContents): void {

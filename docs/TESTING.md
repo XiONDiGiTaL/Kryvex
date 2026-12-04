@@ -4060,6 +4060,11 @@ against its local audio page. New passing checks:
 - an element inserted after the pause is paused as well;
 - leaving the service and coming back leaves it paused, and the dock offers Play;
 - Play clears the lock and the page runs (`{"paused":false,"locked":false}`);
+- the embedded frame's player follows the dock volume (`{"volume":0.4,...}`),
+  and a second frame created after that change is caught on load without the
+  dock being touched again;
+- with repeat on, the embedded clip restarts at its own end, which is the
+  frame-side half of the guard;
 - a page with an embedded player (`/embed` on the fixture server): the frame
   carries its own copy of the lock (`{"paused":true,"locked":true}`), a play
   attempt made inside the frame is refused, and Play releases the frame as well,

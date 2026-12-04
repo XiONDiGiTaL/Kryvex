@@ -85,6 +85,9 @@ const EMBED = `<!doctype html><html><head><meta charset="utf-8"><title>Embedded 
   window.__embedState = () => ({
     paused: audio.paused,
     locked: Boolean(window.__kryvexMediaPause && window.__kryvexMediaPause.on),
+    volume: audio.volume,
+    duration: audio.duration,
+    repeat: Boolean(window.__kryvexDock && window.__kryvexDock.repeat),
   });
 </script></body></html>`;
 
@@ -630,7 +633,7 @@ async function main() {
 
   const embedReleased = await client.evaluate(`(() => {
     const webview = ${guest};
-    return webview.executeJavaScript('(async () => { const frame = document.querySelector("iframe"); await new Promise(resolve => setTimeout(resolve, 700)); const before = frame.contentWindow.__embedState(); frame.contentWindow.__embedPlay(); await new Promise(resolve => setTimeout(resolve, 500)); const after = frame.contentWindow.__embedState(); frame.remove(); return { before, after }; })()');
+    return webview.executeJavaScript('(async () => { const frame = document.querySelector("iframe"); await new Promise(resolve => setTimeout(resolve, 700)); const before = frame.contentWindow.__embedState(); frame.contentWindow.__embedPlay(); await new Promise(resolve => setTimeout(resolve, 500)); const after = frame.contentWindow.__embedState(); return { before, after }; })()');
   })()`);
   check(
     embedReleased && embedReleased.before.locked === false && embedReleased.after.paused === false,
@@ -662,6 +665,34 @@ async function main() {
     )`,
   );
   check(Math.abs(pageVolume - 0.4) < 0.02, `the page volume follows the dock (${pageVolume})`);
+
+  // The embedded player is its own document, so this can only pass if the
+  // guard was written into the frame too.
+  await waitFor(
+    client.evaluate,
+    `${guest}.executeJavaScript('(() => { const frame = document.querySelector("iframe"); if (!frame || !frame.contentWindow.__embedState) return false; const state = frame.contentWindow.__embedState(); return Math.abs(state.volume - 0.4) < 0.02; })()')`,
+    5000,
+    'the embedded player to follow the dock volume',
+  );
+  const embedVolume = await client.evaluate(`(() => {
+    const webview = ${guest};
+    return webview.executeJavaScript('(() => { const frame = document.querySelector("iframe"); return frame.contentWindow.__embedState(); })()');
+  })()`);
+  check(
+    embedVolume && Math.abs(embedVolume.volume - 0.4) < 0.02,
+    `an embedded player follows the dock volume (${JSON.stringify(embedVolume)})`,
+  );
+
+  // A frame that arrives after the guard was installed is the other half of
+  // it: nothing touches the dock, the fresh frame has to be caught on load.
+  const lateFrame = await client.evaluate(`(() => {
+    const webview = ${guest};
+    return webview.executeJavaScript('(async () => { const old = document.querySelector("iframe"); if (old) old.remove(); const frame = document.createElement("iframe"); frame.src = "/embed?late"; document.body.appendChild(frame); await new Promise(resolve => { frame.addEventListener("load", resolve, { once: true }); setTimeout(resolve, 4000); }); await new Promise(resolve => setTimeout(resolve, 1400)); return frame.contentWindow.__embedState(); })()');
+  })()`);
+  check(
+    lateFrame && Math.abs(lateFrame.volume - 0.4) < 0.02 && lateFrame.locked === false,
+    `a frame that loads later gets the guard on load (${JSON.stringify(lateFrame)})`,
+  );
 
   await client.evaluate(
     `document.querySelector('.media-dock button[aria-label="Repeat this clip"]').click(); true;`,
@@ -698,6 +729,23 @@ async function main() {
     looped && looped.paused === false && looped.time < 1,
     `repeat restarts the clip at the end (${JSON.stringify(looped)})`,
   );
+
+  // The repeat half of the guard reaches the frame too: turning it on set
+  // `repeat` in the frame, and the embedded clip loops on its own `ended`.
+  const frameRepeat = await client.evaluate(`(() => {
+    const webview = ${guest};
+    return webview.executeJavaScript('(async () => { const frame = document.querySelector("iframe"); const audio = frame.contentWindow.document.getElementById("tone"); const before = frame.contentWindow.__embedState(); audio.loop = false; await audio.play().catch(() => undefined); const end = Number.isFinite(audio.duration) ? audio.duration : 0; if (end > 0.2) audio.currentTime = end - 0.1; await new Promise(resolve => setTimeout(resolve, 2600)); const after = frame.contentWindow.__embedState(); return { before, after, time: audio.currentTime }; })()');
+  })()`);
+  check(
+    frameRepeat && frameRepeat.before.repeat === true && frameRepeat.after.paused === false && frameRepeat.time < 1,
+    `repeat restarts the embedded clip too (${JSON.stringify(frameRepeat)})`,
+  );
+  // Nothing after this needs the frame, and a looping embedded clip would keep
+  // reporting playback while the service is parked.
+  await client.evaluate(`(() => {
+    const webview = ${guest};
+    return webview.executeJavaScript('(() => { const frame = document.querySelector("iframe"); if (frame) frame.remove(); return true; })()');
+  })()`);
   await client.evaluate(
     `document.querySelector('.service-frame.is-active webview').executeJavaScript(
       'document.getElementById("tone").loop = true; true;'
