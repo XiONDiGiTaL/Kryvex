@@ -18,6 +18,13 @@
     "node": ">=22.0.0",
     "pnpm": ">=10.0.0"
   },
+  "pnpm": {
+    "overrides": {
+      "cross-spawn": "^7.1.2",
+      "tar": "^8.1.2",
+      "ws": "^8.23.1"
+    }
+  },
   "scripts": {
     "dev": "vite",
     "dev:electron": "node scripts/dev.mjs",
