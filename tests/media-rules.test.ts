@@ -55,10 +55,19 @@ describe('media sample sanitizing', () => {
       playing: true,
       position: 13,
       duration: 210,
+      locked: false,
     });
     expect(
       parseMediaSample({ playing: 'yes', position: -3, duration: Number.NaN }),
-    ).toEqual({ title: '', artist: '', artwork: '', playing: false, position: 0, duration: 0 });
+    ).toEqual({
+      title: '',
+      artist: '',
+      artwork: '',
+      playing: false,
+      position: 0,
+      duration: 0,
+      locked: false,
+    });
   });
 });
 

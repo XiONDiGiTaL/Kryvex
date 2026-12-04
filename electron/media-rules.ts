@@ -6,6 +6,13 @@
  * page's Media Session reports and, when the user presses a dock button, sends
  * one small script back into that guest. Everything here is pure so the
  * selectors, limits and sanitizing can be tested without Electron.
+ *
+ * An explicit pause is the one command that has to outlast the page. A site can
+ * autoplay the next clip, resume when it is focused again, or replace its media
+ * element on every track. So the pause script leaves two things behind: a lock
+ * (`window.__kryvexMediaPause.on`) that the main process also remembers for the
+ * service, and a document-level `play` guard that holds media down until the
+ * user asks for playback again, from the dock or from the page's own controls.
  */
 
 export type MediaAction = 'play' | 'pause' | 'next' | 'previous';
@@ -18,6 +25,23 @@ export function isMediaAction(value: unknown): value is MediaAction {
 
 const MAX_TEXT = 180;
 const MAX_ART = 2048;
+
+/**
+ * How long after a real click or keypress a `play` still counts as the user
+ * asking for it. Long enough to cover the gap between pressing a player's own
+ * button and the element starting, short enough that a site's delayed autoplay
+ * cannot ride on an unrelated click.
+ */
+const GESTURE_WINDOW_MS = 1200;
+
+/**
+ * Words a transport button uses while it means "pause". SoundCloud marks the
+ * playing state with a class rather than a label, which is why `playing` is in
+ * the list.
+ */
+const PAUSE_WORDS = 'pause|pausier|pausa|anhalten|duraklat|playing';
+/** Words it uses while it means "play", across the languages the UI ships. */
+const PLAY_WORDS = 'play|abspielen|wiedergabe|lecture|reanudar|reproducir|oynat';
 
 export function cleanText(value: unknown): string {
   if (typeof value !== 'string') return '';
@@ -43,12 +67,19 @@ export interface MediaSample {
   playing: boolean;
   position: number;
   duration: number;
+  /** The page still holds the explicit pause lock the dock wrote into it. */
+  locked: boolean;
 }
 
 /**
  * Reads the page's own Media Session first, then falls back to the visible
  * player chrome. The fallbacks matter because YouTube sets metadata a beat
  * after playback starts, and a channel page may never set it at all.
+ *
+ * The playing element is the first one that is actually running, not simply the
+ * first one in the document: a page can hold an idle background element ahead
+ * of the one the user is listening to, and a dock that read that one would show
+ * Pause for silence or Play over sound.
  */
 export function sampleScript(): string {
   return `(() => {
@@ -57,7 +88,8 @@ export function sampleScript(): string {
   const artwork = meta && Array.isArray(meta.artwork) && meta.artwork.length
     ? meta.artwork[meta.artwork.length - 1].src
     : '';
-  const media = document.querySelector('video, audio');
+  const elements = Array.from(document.querySelectorAll('video, audio'));
+  const media = elements.find(item => !item.paused && !item.ended) || elements[0] || null;
   const heading = document.querySelector(
     'h1.ytd-watch-metadata yt-formatted-string, ytd-watch-metadata h1, #title h1 yt-formatted-string',
   );
@@ -67,13 +99,15 @@ export function sampleScript(): string {
   const title = pick(meta && meta.title)
     || (heading && pick(heading.textContent))
     || pick(document.title).replace(/\\s*[-–]\\s*YouTube$/, '');
+  const lock = window.__kryvexMediaPause;
   return {
     title,
     artist: pick(meta && meta.artist) || (channel && pick(channel.textContent)),
     artwork,
-    playing: media ? !media.paused && !media.ended : false,
+    playing: Boolean(media && !media.paused && !media.ended),
     position: media && Number.isFinite(media.currentTime) ? media.currentTime : 0,
     duration: media && Number.isFinite(media.duration) ? media.duration : 0,
+    locked: Boolean(lock && lock.on),
   };
 })()`;
 }
@@ -94,7 +128,26 @@ export function parseMediaSample(raw: unknown): MediaSample | null {
       typeof source.duration === 'number' && Number.isFinite(source.duration) && source.duration > 0
         ? Math.round(source.duration)
         : 0,
+    locked: source.locked === true,
   };
+}
+
+/**
+ * What the remembered pause means after reading the page again.
+ *
+ * A page that is playing with no lock in place was started on purpose (its own
+ * controls lift the lock) or never took the lock at all. Either way the honest
+ * answer is that Kryvex no longer holds it paused, so the intent is dropped
+ * instead of pausing under the user on the next sample.
+ */
+export function nextPauseIntent(intent: boolean, sample: MediaSample): boolean {
+  if (!intent) return false;
+  return !(sample.playing && !sample.locked);
+}
+
+/** Whether the page still needs the lock written into it. */
+export function needsPauseLock(intent: boolean, sample: MediaSample): boolean {
+  return intent && !sample.locked;
 }
 
 function hostOf(url: string): string {
@@ -130,12 +183,8 @@ const SELECTORS = {
   },
 } as const;
 
-/**
- * One script per action. It always tries the site's own button first, because
- * that is what keeps the site's state and its scrobbling correct, and falls
- * back to the media element only for play/pause.
- */
-export function controlScript(url: string, action: MediaAction): string {
+/** The site's own transport control, when the host is one this app knows. */
+function selectorFor(url: string, action: MediaAction): string {
   const host = hostOf(url);
   const family: keyof typeof SELECTORS | null = isHost(host, 'youtube.com')
     ? 'youtube'
@@ -144,20 +193,169 @@ export function controlScript(url: string, action: MediaAction): string {
       : isHost(host, 'soundcloud.com')
         ? 'soundcloud'
         : null;
-  const selector = family ? SELECTORS[family][action] : '';
-  const fallback =
-    action === 'play'
-      ? `media.play().catch(() => undefined); return true;`
-      : action === 'pause'
-        ? `media.pause(); return true;`
-        : `return false;`;
+  return family ? SELECTORS[family][action] : '';
+}
+
+/**
+ * The page-side half of an explicit pause, shared by the lock script and the
+ * pause command so both leave exactly the same state behind.
+ *
+ * - `lock.on` is the intent. The main process keeps its own copy per service,
+ *   so it can write this back into a page that navigated.
+ * - The `play` guard is on the document, in the capture phase, so it sees an
+ *   element the player inserted a moment ago as well as the one it replaced.
+ * - A real click or keypress in the page is the user asking for sound, so it
+ *   lifts the lock instead of being cancelled. The dock clicks the site's own
+ *   button programmatically; `isTrusted` is false for that, so a click this
+ *   script makes cannot unlock what the user paused.
+ */
+const LOCK_SETUP = `const lock = window.__kryvexMediaPause
+    || (window.__kryvexMediaPause = { on: false, at: 0, gestureAt: 0, installed: false });
+  const stopMedia = media => {
+    try {
+      if (media && typeof media.pause === 'function' && !media.paused) media.pause();
+    } catch (error) {
+      /* a page can freeze its element; nothing here may throw */
+    }
+  };
+  const pauseEverything = () => document.querySelectorAll('video, audio').forEach(stopMedia);
+  if (!lock.installed) {
+    lock.installed = true;
+    const noteGesture = event => {
+      if (event && event.isTrusted) lock.gestureAt = Date.now();
+    };
+    ['pointerdown', 'keydown', 'click'].forEach(type =>
+      document.addEventListener(type, noteGesture, true),
+    );
+    const guard = event => {
+      const media = event.target;
+      if (!lock.on || !media || typeof media.pause !== 'function') return;
+      if (lock.gestureAt && Date.now() - lock.gestureAt < ${GESTURE_WINDOW_MS}) {
+        lock.on = false;
+        return;
+      }
+      stopMedia(media);
+    };
+    document.addEventListener('play', guard, true);
+    document.addEventListener('playing', guard, true);
+  }`;
+
+/** Reads a transport button's own words, so the wrong direction is not clicked. */
+const LABEL_READER = `const reading = node => {
+    if (!node || typeof node.getAttribute !== 'function') return '';
+    const attribute = name => node.getAttribute(name) || '';
+    const className = typeof node.className === 'string' ? node.className : '';
+    return [attribute('aria-label'), attribute('title'), attribute('data-title-no-tooltip'), className]
+      .join(' ')
+      .toLowerCase();
+  };
+  const says = (node, words) => new RegExp(words).test(reading(node));`;
+
+/**
+ * Pause, resolved. The lock goes on first, every element is stopped, the site's
+ * own control is pressed only when it advertises playback, and everything is
+ * stopped again after it had its chance. A stale dock state therefore cannot
+ * turn this into a play, and a site that toggles the wrong way is corrected.
+ */
+function pauseControlScript(selector: string): string {
+  return `(async () => {
+  ${LOCK_SETUP}
+  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+  ${LABEL_READER}
+  lock.on = true;
+  lock.at = Date.now();
+  pauseEverything();
+  const selector = ${JSON.stringify(selector)};
+  const button = selector ? document.querySelector(selector) : null;
+  if (button && typeof button.click === 'function' && says(button, ${JSON.stringify(PAUSE_WORDS)})) {
+    try {
+      button.click();
+    } catch (error) {
+      /* a dead button is not a reason to keep playing */
+    }
+  }
+  await sleep(250);
+  pauseEverything();
+  return true;
+})()`;
+}
+
+/**
+ * Play, resolved. The lock goes off before anything is clicked, so the guard
+ * this app installed cannot cancel the very playback the user asked for. The
+ * site's control is pressed when it advertises play, and if the page is still
+ * silent a moment later the element is played directly.
+ */
+function resumeControlScript(selector: string): string {
+  return `(async () => {
+  ${LOCK_SETUP}
+  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+  ${LABEL_READER}
+  lock.on = false;
+  const selector = ${JSON.stringify(selector)};
+  const button = selector ? document.querySelector(selector) : null;
+  if (
+    button
+    && typeof button.click === 'function'
+    && !says(button, ${JSON.stringify(PAUSE_WORDS)})
+    && says(button, ${JSON.stringify(PLAY_WORDS)})
+  ) {
+    try {
+      button.click();
+    } catch (error) {
+      /* the element below is the fallback */
+    }
+  }
+  const playing = () =>
+    Array.from(document.querySelectorAll('video, audio')).some(media => !media.paused && !media.ended);
+  await sleep(320);
+  if (!playing()) {
+    const media = document.querySelector('video, audio');
+    if (media) {
+      try {
+        const attempt = media.play();
+        if (attempt && typeof attempt.catch === 'function') await attempt.catch(() => undefined);
+      } catch (error) {
+        /* an element that refuses stays paused, and the dock keeps saying so */
+      }
+    }
+  }
+  await sleep(120);
+  return playing();
+})()`;
+}
+
+/**
+ * One script per action. play and pause are resolved instead of clicked,
+ * because the dock's idea of the state can be a few seconds old and a site's
+ * transport button is a toggle.
+ */
+export function controlScript(url: string, action: MediaAction): string {
+  const selector = selectorFor(url, action);
+  if (action === 'pause') return pauseControlScript(selector);
+  if (action === 'play') return resumeControlScript(selector);
   return `(() => {
   const selector = ${JSON.stringify(selector)};
   const button = selector ? document.querySelector(selector) : null;
   if (button && typeof button.click === 'function') { button.click(); return true; }
-  const media = document.querySelector('video, audio');
-  if (!media) return false;
-  ${fallback}
+  return false;
+})()`;
+}
+
+/**
+ * Writes the explicit pause lock into a page: on pauses everything and holds
+ * it, off releases the hold without touching whatever is playing. Returns the
+ * state the page now reports, which is how the main process learns whether its
+ * copy of the intent reached this document.
+ */
+export function pauseLockScript(enabled: unknown): string {
+  const on = enabled === true;
+  return `(() => {
+  ${LOCK_SETUP}
+  lock.on = ${on};
+  lock.at = Date.now();
+  if (lock.on) pauseEverything();
+  return lock.on;
 })()`;
 }
 
@@ -180,6 +378,8 @@ export function clampPageVolume(value: unknown): number {
  * - `ended` restarts the same clip when repeat is on. When the page refuses
  *   (a player that has already navigated away), it reloads instead, which is
  *   the behaviour a looped YouTube tab is expected to have.
+ * - A clip the user paused is never restarted: repeat is a preference about
+ *   what happens at the end of playback, not a reason to override the pause.
  */
 export function dockGuardScript(volume: unknown, repeat: unknown): string {
   const state = JSON.stringify({
@@ -203,7 +403,9 @@ export function dockGuardScript(volume: unknown, repeat: unknown): string {
     document.addEventListener('ended', event => {
       const media = event.target;
       const now = window.__kryvexDock;
+      const pause = window.__kryvexMediaPause;
       if (!now || !now.repeat || !media) return;
+      if (pause && pause.on) return;
       try {
         media.currentTime = 0;
         const attempt = media.play();

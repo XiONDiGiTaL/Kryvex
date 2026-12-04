@@ -70,8 +70,31 @@ const PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>Tone Lab T
 
 const TONE = wavTone();
 
+/**
+ * The embedded player. Its `<audio>` lives in its own document, so the top
+ * document's pause guard cannot see it: only the frame's own copy of the lock
+ * can hold it. That is what makes this fixture evidence and not decoration.
+ */
+const EMBED = `<!doctype html><html><head><meta charset="utf-8"><title>Embedded player</title>
+<style>body{margin:0;font:12px system-ui;background:#1a1a1a;color:#ddd;padding:8px}</style></head>
+<body><p>Embedded player</p>
+<audio id="tone" src="/tone.wav"></audio>
+<script>
+  const audio = document.getElementById('tone');
+  window.__embedPlay = () => audio.play().catch(() => undefined);
+  window.__embedState = () => ({
+    paused: audio.paused,
+    locked: Boolean(window.__kryvexMediaPause && window.__kryvexMediaPause.on),
+  });
+</script></body></html>`;
+
 async function serve() {
   const server = http.createServer((request, response) => {
+    if (request.url.startsWith('/embed')) {
+      response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      response.end(EMBED);
+      return;
+    }
     if (request.url === '/tone.wav') {
       response.writeHead(200, { 'content-type': 'audio/wav', 'content-length': TONE.length });
       response.end(TONE);
@@ -487,14 +510,131 @@ async function main() {
   );
   check(paused === true, 'pause in the dock reached the guest page');
 
+  // The transport disables itself while a command is in flight, so a click is
+  // only meaningful once the button is offering it again.
+  await waitFor(
+    client.evaluate,
+    `Boolean(document.querySelector('.media-dock button[aria-label="Play"]:not([disabled])'))`,
+    5000,
+    'the dock to offer Play once the pause settles',
+  );
   await client.evaluate(
     `document.querySelector('.media-dock button[aria-label="Play"]').click(); true;`,
   );
   await waitFor(
     client.evaluate,
-    `Boolean(document.querySelector('.media-dock button[aria-label="Pause"]'))`,
+    `Boolean(document.querySelector('.media-dock button[aria-label="Pause"]:not([disabled])'))`,
     5000,
     'the dock to show Pause after resuming',
+  );
+
+
+  // 3b. An explicit pause has to outlast the click. A site can restart its own
+  // clip, autoplay something new, or replace the element, and the user's pause
+  // has to survive all of it, service switching included.
+  const guest = `document.querySelector('.service-frame.is-active webview')`;
+  const guestState = `(() => {
+    const webview = ${guest};
+    return webview.executeJavaScript('(() => { const a = document.getElementById("tone"); return { paused: a.paused, locked: Boolean(window.__kryvexMediaPause && window.__kryvexMediaPause.on) }; })()');
+  })()`;
+  const playButton = `(() => document.querySelector('.media-dock button[aria-label="Play"]:not([disabled])') || document.querySelector('.media-dock-inline-btn.is-primary[aria-label="Play"]:not([disabled])'))()`;
+
+  await client.evaluate(
+    `document.querySelector('.media-dock button[aria-label="Pause"]').click(); true;`,
+  );
+  await waitFor(
+    client.evaluate,
+    `Boolean(document.querySelector('.media-dock button[aria-label="Play"]:not([disabled])'))`,
+    5000,
+    'the dock to offer Play before the persistence checks',
+  );
+
+  const rearmed = await client.evaluate(`(() => {
+    const webview = ${guest};
+    return webview.executeJavaScript('(() => { const a = document.getElementById("tone"); a.play().catch(() => undefined); return true; })()');
+  })()`);
+  await sleep(700);
+  const held = await client.evaluate(guestState);
+  check(
+    rearmed === true && held.paused === true,
+    `an autoplay attempt cannot undo the pause (${JSON.stringify(held)})`,
+  );
+  check(held.locked === true, 'the page carries the pause lock');
+
+  const inserted = await client.evaluate(`(() => {
+    const webview = ${guest};
+    return webview.executeJavaScript('(async () => { const el = document.createElement("audio"); el.src = "/tone.wav"; document.body.appendChild(el); await el.play().catch(() => undefined); await new Promise(resolve => setTimeout(resolve, 350)); return { paused: el.paused }; })()');
+  })()`);
+  check(
+    inserted && inserted.paused === true,
+    `an element inserted after the pause is held too (${JSON.stringify(inserted)})`,
+  );
+
+  // A player in a frame is its own document: the top document's guard cannot
+  // reach it, so this is the only place the per-frame lock is exercised.
+  const embedLoaded = await client.evaluate(`(() => {
+    const webview = ${guest};
+    return webview.executeJavaScript('(async () => { const frame = document.createElement("iframe"); frame.src = "/embed"; document.body.appendChild(frame); await new Promise(resolve => { frame.addEventListener("load", resolve, { once: true }); setTimeout(resolve, 4000); }); await new Promise(resolve => setTimeout(resolve, 1200)); return true; })()');
+  })()`);
+  const embedState = await client.evaluate(`(() => {
+    const webview = ${guest};
+    return webview.executeJavaScript('(() => { const frame = document.querySelector("iframe"); return frame && frame.contentWindow.__embedState ? frame.contentWindow.__embedState() : null; })()');
+  })()`);
+  check(
+    embedLoaded === true && embedState && embedState.locked === true,
+    `an embedded frame receives the pause lock (${JSON.stringify(embedState)})`,
+  );
+  const embedHeld = await client.evaluate(`(() => {
+    const webview = ${guest};
+    return webview.executeJavaScript('(async () => { const frame = document.querySelector("iframe"); frame.contentWindow.__embedPlay(); await new Promise(resolve => setTimeout(resolve, 500)); return frame.contentWindow.__embedState(); })()');
+  })()`);
+  check(
+    embedHeld && embedHeld.paused === true,
+    `an embedded player cannot start under the lock (${JSON.stringify(embedHeld)})`,
+  );
+
+  await client.evaluate(`document.querySelectorAll('.nav-item')[0].click(); true;`);
+  await sleep(1200);
+  await client.evaluate(`document.querySelectorAll('.pinned-item')[0].click(); true;`);
+  await waitFor(
+    client.evaluate,
+    `Boolean(document.querySelector('.service-frame.is-active[data-service="s-tone"]'))`,
+    8000,
+    'the tone service after switching back',
+  );
+  await sleep(1200);
+  const returned = await client.evaluate(guestState);
+  check(
+    returned && returned.paused === true,
+    `the pause survives switching away and back (${JSON.stringify(returned)})`,
+  );
+  check(
+    (await client.evaluate(
+      `(() => { const button = document.querySelector('.media-dock-inline-btn.is-primary'); return button ? button.getAttribute('aria-label') : null; })()`,
+    )) === 'Play',
+    'the dock still offers Play after the switch',
+  );
+
+  await client.evaluate(`(() => { const button = ${playButton}; if (button) button.click(); return true; })()`);
+  await waitFor(
+    client.evaluate,
+    `(() => { const button = document.querySelector('.media-dock-inline-btn.is-primary'); return Boolean(button && button.getAttribute('aria-label') === 'Pause'); })()`,
+    5000,
+    'the dock to show Pause after Play',
+  );
+  const resumedPage = await client.evaluate(guestState);
+  check(
+    resumedPage && resumedPage.paused === false && resumedPage.locked === false,
+    `Play clears the lock and resumes the page (${JSON.stringify(resumedPage)})`,
+  );
+
+  const embedReleased = await client.evaluate(`(() => {
+    const webview = ${guest};
+    return webview.executeJavaScript('(async () => { const frame = document.querySelector("iframe"); await new Promise(resolve => setTimeout(resolve, 700)); const before = frame.contentWindow.__embedState(); frame.contentWindow.__embedPlay(); await new Promise(resolve => setTimeout(resolve, 500)); const after = frame.contentWindow.__embedState(); frame.remove(); return { before, after }; })()');
+  })()`);
+  check(
+    embedReleased && embedReleased.before.locked === false && embedReleased.after.paused === false,
+    `Play releases the embedded player too (${JSON.stringify(embedReleased)})`,
   );
 
   // 4. Volume and repeat are page-level, so they have to reach the guest's own

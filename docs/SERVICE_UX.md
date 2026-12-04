@@ -117,11 +117,45 @@ until then. Both values are stored in `settings.player.serviceVolume` and
 When the status bar is hidden, the same dock falls back to a floating island
 above the bottom edge so playback stays reachable.
 
-Controls click the site's own button first (`.ytp-play-button`,
-`control-button-playpause`, SoundCloud's `.playControl`), because that keeps
-the site's state consistent; only play/pause falls back to the media element.
-The main process rejects unknown actions, non-integer ids and any `webContents`
-that is not a service guest.
+Controls press the site's own button when it advertises the requested direction
+(`.ytp-play-button`, `control-button-playpause`, SoundCloud's `.playControl`),
+because that keeps the site's state and its scrobbling consistent, and then make
+the media element agree; next and previous are a click on the site's control and
+nothing more. Volume, repeat, mute and the Media Session metadata are untouched
+by the transport. The main process rejects unknown actions, non-integer ids and
+any `webContents` that is not a service guest.
+
+### An explicit pause
+
+Pause and Play are resolved commands, not a blind click on whichever control the
+page is showing. The dock's idea of the playing state can be a few seconds old
+and every site's transport button is a toggle, so a click alone can turn a Pause
+into a Play. Both commands therefore press the site's button only when its own
+label advertises that direction, then make the document agree: every `video` and
+`audio` element is paused, and playback only counts as resumed when something is
+actually running.
+
+An explicit pause is remembered for the service, keyed by its partition, and it
+is deliberately not the same thing as `pause when hidden`, which belongs to the
+service lifecycle. Pressing Pause leaves a lock in the page
+(`window.__kryvexMediaPause`) and a capture-phase `play` listener on the
+document. That pair is what makes the pause hold when a site autoplays the next
+clip, resumes when it is focused again, or replaces its element for the next
+track. A real click or keypress in the page is the user asking for sound, so it
+lifts the lock and the site's own play button keeps working; a programmatic
+click from the dock does not, which is what stops a pause from undoing itself.
+
+The intent is written back on `dom-ready`, after `did-navigate` and into every
+frame of the guest, so a page that navigates or an embedded player that loads
+late comes up paused. The frame's copy is what holds a player that lives in its
+own document: a `play` guard in the top document cannot see it. The volume and
+repeat guard is still written into the guest's own document only.
+
+Play clears the intent before it touches the page, so nothing an earlier pause
+installed can cancel the playback the user asked for.
+Closing the guest (force-close, reload) drops the intent, because a service that
+is not running holds nothing. Repeat never restarts a clip that is explicitly
+paused.
 
 **Limits:** pages that never set a Media Session and expose no video/audio
 element produce no dock entry. Spotify may report no duration; the dock then

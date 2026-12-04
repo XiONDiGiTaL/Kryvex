@@ -4005,3 +4005,75 @@ Windows is not the gap either: run 42657714636 on `windows-latest` (Windows Serv
 `c2a505a`. The harness sits in the `services` CI batch, so every push to `main`
 runs it there; run 42664188604 repeated everything at `7c7d6d9` and printed
 `PASS verify:appearance (23.8s)` in the `services` shard.
+
+## An explicit pause that outlives the page (2026-12-04)
+
+The dock's Pause could play. `kryvex:media:control` sent one script that clicked
+the site's transport button and, failing that, called `pause()` on the first
+`video` or `audio` in the document. Every one of those buttons is a toggle, the
+dock's `playing` value came from a sample up to four seconds old, and nothing
+recorded that the user had asked for silence. A stale sample therefore turned
+Pause into Play, a page with more than one element kept playing the others, and
+any autoplay the site performed afterwards simply started again, which is what a
+service switch looked like. `pause when hidden` was never the cause and is
+untouched.
+
+**Rules (`electron/media-rules.ts`).**
+
+- `pause` and `play` are resolved, not clicked. Pause sets the lock, stops every
+  element, presses the site's own control only when its label advertises pause,
+  stops everything again after 250 ms and returns, so a toggle that goes the
+  wrong way is corrected. Play clears the lock first, presses the site's control
+  when its label advertises play, and plays the element directly if nothing is
+  running after 320 ms.
+- `pauseLockScript` writes `window.__kryvexMediaPause` and one capture-phase
+  `play`/`playing` listener on the document, so an element the player inserts
+  later is covered too. A trusted click or keypress within 1.2 s lifts the lock,
+  which keeps a site's own play button working; a programmatic click does not.
+- `sampleScript` reports `locked` and reads the first element that is actually
+  running, not the first in the document.
+- `nextPauseIntent` and `needsPauseLock` decide, from a sample, whether the
+  remembered pause still holds.
+- `dockGuardScript`'s repeat restart skips a clip whose pause lock is on.
+
+**Main process (`electron/media.ts`).** The explicit pause is a set of
+partitions (`persist:svc-<id>`), not of guest ids, so it survives navigation and
+a rebuilt frame. `control` records the intent before it touches the page, writes
+the lock on `dom-ready`, 1.2 s after `did-navigate` and into every subframe, and
+drops it when a guest is destroyed. A sample that shows the page playing with no
+lock in place clears the intent instead of pausing under the user. Work stays
+event-driven: the existing 4 s sample runs only while something plays, and the
+lock is one listener pair per document.
+
+**Unit tests.** `tests/media-pause.test.ts` (16 cases) evaluates the real scripts
+against a fake page: every element stops, a wrong-way toggle still ends paused, an
+inserted element is held, a fresh document is paused and released, repeat does
+not restart a paused clip, a programmatic click cannot unlock it and a trusted
+one can, Play clears the lock and starts the element, and the intent helpers keep
+or drop the pause from a sample. `tests/media-rules.test.ts` keeps its 12 cases
+with the new sample field.
+
+**Desktop harness.** `node scripts/verify-service-ux.cjs` drives the built app
+against its local audio page. New passing checks:
+
+- after an autoplay attempt the guest stays paused and carries the lock;
+- an element inserted after the pause is paused as well;
+- leaving the service and coming back leaves it paused, and the dock offers Play;
+- Play clears the lock and the page runs (`{"paused":false,"locked":false}`);
+- a page with an embedded player (`/embed` on the fixture server): the frame
+  carries its own copy of the lock (`{"paused":true,"locked":true}`), a play
+  attempt made inside the frame is refused, and Play releases the frame as well,
+  which is what exercises the per-frame write. The top document's guard cannot
+  reach another document, so nothing but the frame's own lock can produce that
+  result.
+
+**Other checks.** `pnpm typecheck` exits 0 for both projects, `vitest run` passes
+1297 tests in 109 files, `node scripts/audit-i18n.cjs` reports no hardcoded
+strings in 62 renderer files, and the harness ends with
+`PASS service UX (menu, resources, dock, parked playback)`.
+
+**Not covered.** YouTube, Spotify and SoundCloud were not driven live: their
+selectors, and the label each uses to choose a direction, are unit-tested, and
+the rest of the path is the same generic one the harness exercises. A page that
+plays through Web Audio with no `video` or `audio` element has nothing to pause,
+which the dock already reports as no media.
