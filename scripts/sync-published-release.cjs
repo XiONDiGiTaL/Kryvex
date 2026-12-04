@@ -381,7 +381,11 @@ function updateStatus(text, meta) {
 function apply(relativePath, transform) {
   const file = path.join(root, relativePath);
   if (!fs.existsSync(file)) fail(`${relativePath} does not exist.`);
-  const before = fs.readFileSync(file, 'utf8');
+  // A Windows checkout hands these files back with CRLF while the repository
+  // stores LF, and every transform below matches line ends. Normalise on read
+  // so the same edit runs on CI, on a Windows working copy and on the tag; the
+  // result is written back with LF, which is what git keeps anyway.
+  const before = fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
   const after = transform(before);
   if (after === before) return false;
   if (!dryRun) fs.writeFileSync(file, after, 'utf8');
