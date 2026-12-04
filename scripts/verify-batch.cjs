@@ -33,6 +33,7 @@ const BATCHES = {
     'verify:chromium',
     'verify:identity',
     'verify:shield-filters',
+    'verify:context-menu',
   ],
   services: [
     'verify:services',

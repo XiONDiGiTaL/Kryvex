@@ -53,6 +53,7 @@
     "verify:browser": "pnpm build && node scripts/verify-browser-tools.cjs",
     "verify:browser-start": "pnpm build && node scripts/verify-browser-start.cjs",
     "verify:popups": "pnpm build && node scripts/verify-popup-tabs.cjs",
+    "verify:context-menu": "pnpm build && node scripts/verify-context-menu.cjs",
     "verify:services": "pnpm build && node scripts/verify-service-engine.cjs",
     "verify:otp": "pnpm build && node scripts/verify-one-time-code.cjs",
     "verify:chromium": "pnpm build && node scripts/verify-chromium-settings.cjs",
