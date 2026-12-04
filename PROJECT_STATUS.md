@@ -28,6 +28,27 @@ mark use the name. The identity is fully tokenized, so a rename is cheap. No
 domain purchase, store listing or paid brand spend without counsel clearance.
 See `docs/ENGINEERING_DECISIONS.md` (ED-002). Gatherium is the fallback name.
 
+## Prepared (2026-12-04, 0.9.6)
+
+`package.json` is at **0.9.6**, its record exists and its installer wizard capture
+is committed, but nothing is published: no tag has been pushed. `main` carries
+this version; `releases/latest` still answers `v0.9.5-hotfix.11`.
+
+The batch is the media dock finally obeying an explicit pause. Pause and Play are
+resolved commands now rather than a blind click on a toggle whose state can be
+seconds old, and a pause is remembered for the service, written into the page and
+re-applied on navigation, on autoplay and in every frame, so a site cannot resume
+itself once the user has asked for silence. The dock's volume and repeat reach a
+player embedded in a frame for the same reason the lock does. Around it: the
+Activity Center copy and the policies corrected from the last record's review,
+the context-menu harness moved into the browser batch, and the post-publish sync
+reading a Windows checkout. Full record:
+[RELEASE_0.9.6.md](docs/RELEASE_0.9.6.md).
+
+`pnpm typecheck`, `pnpm test`, `pnpm build`, the i18n audit and the service UX
+harness were run on the Windows machine that prepared this record, and all pass.
+Nothing is live until the `v0.9.6` tag runs the Release workflow.
+
 ## Released (2026-12-04, 0.9.5-hotfix.11)
 
 The `v0.9.5-hotfix.11` tag ran the Release workflow and published a stable
