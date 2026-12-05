@@ -154,8 +154,8 @@ Produced by the Release workflow on the `v0.9.6-hotfix.1` tag
 
 | File | Size | SHA-256 |
 | --- | --- | --- |
-| `Kryvex-Setup-0.9.6-hotfix.1-x64.exe` | recorded after the cut | recorded after the cut |
-| `Kryvex-Portable-0.9.6-hotfix.1-x64.exe` | recorded after the cut | recorded after the cut |
+| `Kryvex-Setup-0.9.6-hotfix.1-x64.exe` | 138,350,568 B | `26567e1acad022ac00e317e7b661a5d3723882178f441875743e136ace5c76dc` |
+| `Kryvex-Portable-0.9.6-hotfix.1-x64.exe` | 138,106,724 B | `f11a46e465355d025bcf7b379f15655ff8c02fe3c174874a641d0fa7368a3f99` |
 
 `pnpm release:sync` copies both sizes and digests into this table and into
 `PROJECT_STATUS.md` from the release's own asset facts, so neither is typed from a

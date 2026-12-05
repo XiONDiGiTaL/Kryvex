@@ -28,11 +28,19 @@ mark use the name. The identity is fully tokenized, so a rename is cheap. No
 domain purchase, store listing or paid brand spend without counsel clearance.
 See `docs/ENGINEERING_DECISIONS.md` (ED-002). Gatherium is the fallback name.
 
-## Prepared (2026-12-05, 0.9.6-hotfix.1)
+## Released (2026-12-05, 0.9.6-hotfix.1)
 
-`package.json` is at **0.9.6-hotfix.1**, its record exists and its installer
-wizard capture is committed, but nothing is published: no tag has been pushed.
-`main` carries this version; `releases/latest` still answers `v0.9.6`.
+The `v0.9.6-hotfix.1` tag ran the Release workflow and published a stable
+release, not a draft or a prerelease, at 2026-12-05T12:41:53Z.
+`releases/latest` answers `v0.9.6-hotfix.1`.
+
+| File | Size | SHA-256 |
+| --- | --- | --- |
+| `Kryvex-Setup-0.9.6-hotfix.1-x64.exe` | 138,350,568 B | `26567e1acad022ac00e317e7b661a5d3723882178f441875743e136ace5c76dc` |
+| `Kryvex-Portable-0.9.6-hotfix.1-x64.exe` | 138,106,724 B | `f11a46e465355d025bcf7b379f15655ff8c02fe3c174874a641d0fa7368a3f99` |
+
+`SHA256SUMS.txt` (207 B) travels with them and matches both digests, so
+the in-app updater accepts this release.
 
 The batch is three reported defects, each fixed at the layer it belongs to
 instead of per service. Pause had two owners and lost its intent when a parked
