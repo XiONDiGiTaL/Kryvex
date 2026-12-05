@@ -13,6 +13,18 @@
  * (`window.__kryvexMediaPause.on`) that the main process also remembers for the
  * service, and a document-level `play` guard that holds media down until the
  * user asks for playback again, from the dock or from the page's own controls.
+ *
+ * The lock carries two separate reasons, never one flag for both:
+ *
+ * - `explicit` — the user pressed Pause on the dock. It stays until they press
+ *   Play, and nothing automatic may clear it.
+ * - `auto` — this service is set to pause while it is hidden and it is hidden.
+ *   It is the shell's policy, not the user's pause, and showing the service
+ *   again is what lifts it.
+ *
+ * `on` is only ever the sum of the two. Keeping them apart is what stops a
+ * policy from turning into a pause the user did not ask for, and a user's pause
+ * from being cleared by a view becoming visible.
  */
 
 export type MediaAction = 'play' | 'pause' | 'next' | 'previous';
@@ -67,8 +79,15 @@ export interface MediaSample {
   playing: boolean;
   position: number;
   duration: number;
-  /** The page still holds the explicit pause lock the dock wrote into it. */
+  /** The page still holds a pause lock the dock wrote into it. */
   locked: boolean;
+  /** The lock object exists in this document at all. */
+  lockPresent: boolean;
+  /**
+   * The lock exists and its explicit half is off: this page let go on purpose
+   * (its own Play button, a keyboard shortcut), so the user resumed there.
+   */
+  released: boolean;
 }
 
 /**
@@ -108,6 +127,8 @@ export function sampleScript(): string {
     position: media && Number.isFinite(media.currentTime) ? media.currentTime : 0,
     duration: media && Number.isFinite(media.duration) ? media.duration : 0,
     locked: Boolean(lock && lock.on),
+    lockPresent: Boolean(lock),
+    released: Boolean(lock && !lock.explicit),
   };
 })()`;
 }
@@ -129,20 +150,52 @@ export function parseMediaSample(raw: unknown): MediaSample | null {
         ? Math.round(source.duration)
         : 0,
     locked: source.locked === true,
+    lockPresent: source.lockPresent === true,
+    released: source.released === true,
+  };
+}
+
+/**
+ * One page is often several documents: a service can embed its player, and a
+ * blog can hold a video in a frame. The dock needs one answer for the module.
+ *
+ * The element that is actually playing leads, because its title, artwork and
+ * position are the ones the user is listening to. `locked` and `released` are
+ * summed across documents, so a frame that lost its lock is still noticed while
+ * the top document holds one.
+ */
+export function mergeMediaSamples(samples: MediaSample[]): MediaSample | null {
+  const lead =
+    samples.find(sample => sample.playing) ??
+    samples.find(sample => sample.duration > 0) ??
+    samples[0];
+  if (!lead) return null;
+  return {
+    title: lead.title,
+    artist: lead.artist,
+    artwork: lead.artwork,
+    playing: samples.some(sample => sample.playing),
+    position: lead.position,
+    duration: lead.duration,
+    locked: samples.some(sample => sample.locked),
+    lockPresent: samples.some(sample => sample.lockPresent),
+    released: samples.some(sample => sample.lockPresent && sample.released),
   };
 }
 
 /**
  * What the remembered pause means after reading the page again.
  *
- * A page that is playing with no lock in place was started on purpose (its own
- * controls lift the lock) or never took the lock at all. Either way the honest
- * answer is that Kryvex no longer holds it paused, so the intent is dropped
- * instead of pausing under the user on the next sample.
+ * The intent is never dropped because a page happens to be playing: a document
+ * that was rebuilt by a navigation starts silent, autoplays its next clip and
+ * has no lock yet, and treating that as "the user resumed" is how an explicit
+ * pause used to evaporate on the way through a service. Only the page itself
+ * can end the pause, and it says so by clearing its own explicit flag — which is
+ * what a real click or keypress in it does.
  */
 export function nextPauseIntent(intent: boolean, sample: MediaSample): boolean {
   if (!intent) return false;
-  return !(sample.playing && !sample.locked);
+  return !(sample.lockPresent && sample.released);
 }
 
 /** Whether the page still needs the lock written into it. */
@@ -210,7 +263,22 @@ function selectorFor(url: string, action: MediaAction): string {
  *   script makes cannot unlock what the user paused.
  */
 const LOCK_SETUP = `const lock = window.__kryvexMediaPause
-    || (window.__kryvexMediaPause = { on: false, at: 0, gestureAt: 0, installed: false });
+    || (window.__kryvexMediaPause = {
+      explicit: false,
+      auto: false,
+      on: false,
+      at: 0,
+      gestureAt: 0,
+      installed: false,
+    });
+  // A document that only carries the old single flag is read as an explicit
+  // pause: that is the only reason the earlier script ever wrote one.
+  if (typeof lock.explicit !== 'boolean') lock.explicit = Boolean(lock.on);
+  if (typeof lock.auto !== 'boolean') lock.auto = false;
+  const settle = () => {
+    lock.on = Boolean(lock.explicit || lock.auto);
+    return lock.on;
+  };
   const stopMedia = media => {
     try {
       if (media && typeof media.pause === 'function' && !media.paused) media.pause();
@@ -231,9 +299,13 @@ const LOCK_SETUP = `const lock = window.__kryvexMediaPause
       const media = event.target;
       if (!lock.on || !media || typeof media.pause !== 'function') return;
       if (lock.gestureAt && Date.now() - lock.gestureAt < ${GESTURE_WINDOW_MS}) {
-        lock.on = false;
-        return;
+        // A real click or keypress in the page is the user asking for sound, so
+        // the explicit half goes. A service that is hidden and set to pause
+        // while hidden keeps its own reason and stays quiet.
+        lock.explicit = false;
+        settle();
       }
+      if (!lock.on) return;
       stopMedia(media);
     };
     document.addEventListener('play', guard, true);
@@ -262,8 +334,9 @@ function pauseControlScript(selector: string): string {
   ${LOCK_SETUP}
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
   ${LABEL_READER}
-  lock.on = true;
+  lock.explicit = true;
   lock.at = Date.now();
+  settle();
   pauseEverything();
   const selector = ${JSON.stringify(selector)};
   const button = selector ? document.querySelector(selector) : null;
@@ -291,7 +364,11 @@ function resumeControlScript(selector: string): string {
   ${LOCK_SETUP}
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
   ${LABEL_READER}
-  lock.on = false;
+  // Play is the user's answer to their own pause, so only the explicit half is
+  // cleared. A service that is hidden and set to pause while hidden is not
+  // playing silently just because its dock was pressed.
+  lock.explicit = false;
+  settle();
   const selector = ${JSON.stringify(selector)};
   const button = selector ? document.querySelector(selector) : null;
   if (
@@ -343,18 +420,21 @@ export function controlScript(url: string, action: MediaAction): string {
 }
 
 /**
- * Writes the explicit pause lock into a page: on pauses everything and holds
- * it, off releases the hold without touching whatever is playing. Returns the
+ * Writes both halves of the pause lock into a page.
+ *
+ * `explicit` is the user's Pause; `auto` is the shell's pause-while-hidden
+ * policy for this service. Either one holds, `on` is their sum, and writing
+ * "off" releases the hold without touching whatever is playing. Returns the
  * state the page now reports, which is how the main process learns whether its
  * copy of the intent reached this document.
  */
-export function pauseLockScript(enabled: unknown): string {
-  const on = enabled === true;
+export function pauseLockScript(explicit: unknown, auto: unknown = false): string {
   return `(() => {
   ${LOCK_SETUP}
-  lock.on = ${on};
+  lock.explicit = ${explicit === true};
+  lock.auto = ${auto === true};
   lock.at = Date.now();
-  if (lock.on) pauseEverything();
+  if (settle()) pauseEverything();
   return lock.on;
 })()`;
 }

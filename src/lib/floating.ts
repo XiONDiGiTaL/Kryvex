@@ -20,6 +20,21 @@ export interface FloatViewport {
   height: number;
 }
 
+/**
+ * The rectangle a floated module may occupy, in viewport pixels.
+ *
+ * It is the app's *content* surface, not the window: Kryvex owns the top band
+ * (the draggable title strip and the native caption buttons Windows draws over
+ * it) and the bottom bar. A window whose title bar sits inside that band can
+ * never receive a real click, so its own close, minimize and dock buttons are
+ * dead while it covers them. `left` and `top` are the surface's origin, which is
+ * what makes the clamp below the app chrome instead of the screen edge.
+ */
+export interface FloatArea extends FloatViewport {
+  left?: number;
+  top?: number;
+}
+
 /** Below this a module is a strip, not a window. */
 export const MIN_FLOAT_WIDTH = 380;
 export const MIN_FLOAT_HEIGHT = 280;
@@ -48,8 +63,8 @@ function limit(value: number, low: number, high: number): number {
   return Math.min(Math.max(low, value), ceiling);
 }
 
-function finite(value: number, fallback: number): number {
-  return Number.isFinite(value) ? value : fallback;
+function finite(value: number | undefined, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 }
 
 /**
@@ -57,56 +72,78 @@ function finite(value: number, fallback: number): number {
  * at least a strip of the title bar stays on screen, so a window can never be
  * dragged somewhere it cannot be grabbed back from.
  */
-export function clampFloatRect(rect: FloatRect, viewport: FloatViewport): FloatRect {
-  const maxWidth = Math.max(MIN_FLOAT_WIDTH, finite(viewport.width, MIN_FLOAT_WIDTH));
-  const maxHeight = Math.max(MIN_FLOAT_HEIGHT, finite(viewport.height, MIN_FLOAT_HEIGHT));
+function originOf(area: FloatArea): { left: number; top: number } {
+  return { left: finite(area.left, 0), top: finite(area.top, 0) };
+}
+
+/**
+ * Pins a rectangle to the content surface.
+ *
+ * The top edge may never rise above the surface, so a title bar can no longer be
+ * parked under the app's own drag strip or the native window buttons, and no
+ * module can be dropped below the surface either. Horizontally it only has to
+ * stay grabbable, because the sidebar is app chrome the window may legitimately
+ * hang over.
+ */
+export function clampFloatRect(rect: FloatRect, area: FloatArea): FloatRect {
+  const { left, top } = originOf(area);
+  const maxWidth = Math.max(MIN_FLOAT_WIDTH, finite(area.width, MIN_FLOAT_WIDTH));
+  const maxHeight = Math.max(MIN_FLOAT_HEIGHT, finite(area.height, MIN_FLOAT_HEIGHT));
   const width = Math.min(Math.max(MIN_FLOAT_WIDTH, finite(rect.width, MIN_FLOAT_WIDTH)), maxWidth);
   const height = Math.min(
     Math.max(MIN_FLOAT_HEIGHT, finite(rect.height, MIN_FLOAT_HEIGHT)),
     maxHeight,
   );
   const x = Math.min(
-    Math.max(MIN_VISIBLE_X - width, finite(rect.x, 0)),
-    maxWidth - MIN_VISIBLE_X,
+    Math.max(left + MIN_VISIBLE_X - width, finite(rect.x, left)),
+    left + maxWidth - MIN_VISIBLE_X,
   );
-  const y = Math.min(Math.max(0, finite(rect.y, 0)), maxHeight - MIN_VISIBLE_Y);
+  const y = Math.min(Math.max(top, finite(rect.y, top)), top + maxHeight - MIN_VISIBLE_Y);
   return { x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) };
 }
 
-/** Bottom-right, leaving the sidebar and the app chrome uncovered. */
-export function defaultFloatRect(viewport: FloatViewport): FloatRect {
-  const width = Math.max(MIN_FLOAT_WIDTH, Math.round(finite(viewport.width, 1280) * 0.56));
-  const height = Math.max(MIN_FLOAT_HEIGHT, Math.round(finite(viewport.height, 800) * 0.66));
+/** Bottom-right of the content surface, leaving the sidebar uncovered. */
+export function defaultFloatRect(area: FloatArea): FloatRect {
+  const { left, top } = originOf(area);
+  const width = Math.max(MIN_FLOAT_WIDTH, Math.round(finite(area.width, 1280) * 0.56));
+  const height = Math.max(MIN_FLOAT_HEIGHT, Math.round(finite(area.height, 800) * 0.66));
   return clampFloatRect(
     {
-      x: Math.max(0, finite(viewport.width, 1280) - width - 40),
-      y: Math.max(0, finite(viewport.height, 800) - height - 40),
+      x: left + Math.max(0, finite(area.width, 1280) - width - 40),
+      y: top + Math.max(0, finite(area.height, 800) - height - 40),
       width,
       height,
     },
-    viewport,
+    area,
   );
 }
 
-export function dragFloat(rect: FloatRect, dx: number, dy: number, viewport: FloatViewport): FloatRect {
-  return clampFloatRect({ ...rect, x: rect.x + dx, y: rect.y + dy }, viewport);
+export function dragFloat(rect: FloatRect, dx: number, dy: number, area: FloatArea): FloatRect {
+  return clampFloatRect({ ...rect, x: rect.x + dx, y: rect.y + dy }, area);
 }
 
 export function resizeFloat(
   rect: FloatRect,
   dx: number,
   dy: number,
-  viewport: FloatViewport,
+  area: FloatArea,
 ): FloatRect {
-  return clampFloatRect({ ...rect, width: rect.width + dx, height: rect.height + dy }, viewport);
+  return clampFloatRect({ ...rect, width: rect.width + dx, height: rect.height + dy }, area);
 }
 
 /** A cascade, so a second floated module does not hide the first one whole. */
-export function cascadeFloat(rect: FloatRect, index: number, viewport: FloatViewport): FloatRect {
+export function cascadeFloat(rect: FloatRect, index: number, area: FloatArea): FloatRect {
   const step = 28;
+  const { left, top } = originOf(area);
+  const limitX = left + MIN_VISIBLE_X - rect.width;
+  const limitY = top;
   return clampFloatRect(
-    { ...rect, x: rect.x - index * step, y: rect.y - index * step },
-    viewport,
+    {
+      ...rect,
+      x: Math.max(limitX, rect.x - index * step),
+      y: Math.max(limitY, rect.y - index * step),
+    },
+    area,
   );
 }
 

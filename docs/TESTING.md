@@ -4082,3 +4082,65 @@ selectors, and the label each uses to choose a direction, are unit-tested, and
 the rest of the path is the same generic one the harness exercises. A page that
 plays through Web Audio with no `video` or `audio` element has nothing to pause,
 which the dock already reports as no media.
+
+## Pause ownership, float bounds, browser buttons: 2026-12-05
+
+Three reported defects were fixed at the shared layer rather than per service:
+YouTube kept playing after Pause, a floated module could be dragged or maximized
+into the title strip where its own controls are unreachable, and a mouse Back
+press switched modules instead of stepping the page.
+
+**Pause has one owner.** `MediaTracker` holds the intent, split into two sets
+keyed by partition: `explicitPause` (the dock's Pause) and `autoPause`
+(pause-while-hidden). The renderer no longer mutes or guards, and reports only
+whether a view is hidden. The lock is written into the page and every frame on
+attach, `dom-ready`, `did-navigate`, each frame load and every guest rebuild, and
+is released only by Play or a real gesture inside the page. A guest rebuilt by a
+parked frame now gets the lock back: before this pass, `destroyed` dropped the
+intent, which is why a pause was lost on the way back to a module.
+
+**Floats live inside the content surface.** `src/App.tsx` measures `.app-main`
+with a `ResizeObserver` and hands the box to `windowSpace().viewport`, so
+clamping, maximize and cascade all happen inside it. A floating module also
+carries an accent ring.
+
+**Back and Forward are the service's history.** `win.on('app-command')` handles
+the Windows browser command and steps the front guest's `navigationHistory`;
+`Alt+Left`, `Alt+Right`, `BrowserBack` and `BrowserForward` reach the same
+`stepServiceHistory()`, with a 160 ms repeat window for one press that arrives
+twice.
+
+**Automated.** `pnpm typecheck` exits 0 for both projects; `vitest run` passes
+1311 tests in 110 files (1297 before); `node scripts/audit-i18n.cjs` reports no
+hardcoded strings in 62 renderer files. New `tests/navigation-rules.test.ts`;
+`tests/media-pause.test.ts` now covers explicit vs automatic holds, merging a
+page's frames and the release rules; `tests/media-rules.test.ts`,
+`tests/floating.test.ts` and `tests/workspace.test.ts` follow the new fields and
+the content-surface bounds.
+
+**Desktop harness, this build.** `node scripts/verify-service-ux.cjs` still ends
+with `PASS service UX (menu, resources, dock, parked playback)`, including
+`audio keeps playing while the service is parked` and `its audio pauses while it
+is parked`. Two throwaway drivers on a local fixture server (not committed):
+
+- Browser buttons: `WM_APPCOMMAND` `APPCOMMAND_BROWSER_BACKWARD` / `FORWARD`
+  posted to the running window's `HWND`. The guest walked `/one → /two → /one →
+  /two` while the shell's hash stayed on `#/service/s-nav`; a press with nothing
+  left to go back to changed neither the page nor the module.
+- Floats: one floating frame, inside the content area (`y 292` against a surface
+  top of `52`); Maximize filled exactly the measured surface (`248,52 1192×824`);
+  the close button hit-tested to itself at the default size and maximized; Back to
+  services restored the routed view; floating twice left one frame; the X removed
+  the frame.
+- Media: dock Pause held a page (`{"paused":true,"locked":true}`) across a switch
+  that rebuilt the guest (`id 4 → 5`) and across a reload; Play cleared it; dock
+  Pause and Play reached a player inside an iframe; a pause-mode module was paused
+  (not muted) while hidden and was not resumed when shown; one playing entry at a
+  time.
+
+**Not executed.** No physical XBUTTON1 press was injected — that would mean
+driving the real mouse — so the window message Windows sends for it was posted
+instead. YouTube, Spotify and SoundCloud were not driven live in this pass; their
+site selectors stay unit-tested and the dock path they use is the generic one the
+fixture exercises. A page whose player lives behind a cross-origin frame is
+reached by the same per-frame script, but only a same-origin frame was measured.

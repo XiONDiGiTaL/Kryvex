@@ -1391,6 +1391,15 @@ export interface KryvexBridge {
   serviceClearSession: (partition: string) => Promise<boolean>;
   serviceStop: (partition: string) => Promise<number>;
   serviceSetNotifications: (enabled: boolean) => Promise<boolean>;
+  /**
+   * The module the shell has in front, by partition. A browser Back belongs to
+   * that page's own history, and the window cannot know which guest is in front.
+   */
+  serviceActive: (partition: string) => void;
+  /** One step through the page in front; never a change of service. */
+  serviceHistory: (step: 'back' | 'forward') => Promise<boolean>;
+  /** Reports a parked view so pause-while-hidden can be applied as a pause. */
+  serviceHidden: (partition: string, hidden: boolean) => Promise<boolean>;
   // Kryvex Link. The status the view reads carries device handles, never tokens:
   // the shell can ask the main process to unpair, not to impersonate a phone.
   linkStatus: () => Promise<LinkStatusView | null>;

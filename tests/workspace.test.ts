@@ -129,6 +129,19 @@ describe('workspace windows', () => {
     expect(restored.a?.restore).toBeUndefined();
   });
 
+  it('maximizes a float over the content surface, not over the app chrome', () => {
+    // The strip above the content area belongs to the window frame: a maximized
+    // float that covered it would put its own corner buttons under the native
+    // caption buttons, where nothing in the page can receive a click.
+    const content = { left: 96, top: 52, width: 1344, height: 796 };
+    const contentSpace: WindowSpace = { viewport: content, canvas: null };
+    const floated = floatWindow({}, 'a', contentSpace);
+    const maximized = toggleMaximize(floated, 'a', contentSpace);
+    expect(maximized.a?.rect).toEqual({ x: 96, y: 52, width: 1344, height: 796 });
+    const restored = toggleMaximize(maximized, 'a', contentSpace);
+    expect(restored.a?.rect).toEqual(floated.a?.rect);
+  });
+
   it('refuses to drag or resize a maximized window', () => {
     const maximized = toggleMaximize(opened(['a']), 'a', space);
     expect(moveWindow(maximized, 'a', 40, 40, space)).toBe(maximized);

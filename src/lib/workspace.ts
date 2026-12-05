@@ -10,6 +10,7 @@ import {
   dragFloat,
   resizeEdges,
   resizeFloat,
+  type FloatArea,
   type FloatRect,
   type FloatViewport,
   type ResizeDirection,
@@ -44,21 +45,29 @@ export interface ServiceWindow {
 
 export type WindowMap = Record<string, ServiceWindow>;
 
-/** The two surfaces a window can be measured against, in CSS pixels. */
+/**
+ * The two surfaces a window can be measured against, in CSS pixels.
+ *
+ * `viewport` is the app's content surface, not the window: its `left` and `top`
+ * are the chrome above and beside it. A float is clamped inside it so its own
+ * title bar can never end up under the draggable strip Windows owns, where none
+ * of its buttons could be clicked.
+ */
 export interface WindowSpace {
-  viewport: FloatViewport;
+  viewport: FloatArea;
   canvas: FloatViewport | null;
   /** Where the canvas sits in the window, so a cross-surface drag can be translated. */
   canvasBox?: { left: number; top: number } | null;
 }
 
-function kindBounds(kind: WindowKind, space: WindowSpace): FloatViewport {
-  // Before the Workspace has been measured the viewport is a safe stand-in:
-  // the canvas effect clamps whatever landed outside once the real box arrives.
+function kindBounds(kind: WindowKind, space: WindowSpace): FloatArea {
+  // Before the Workspace has been measured the content surface is a safe
+  // stand-in: the canvas effect clamps whatever landed outside once the real
+  // box arrives.
   return kind === 'canvas' ? (space.canvas ?? space.viewport) : space.viewport;
 }
 
-function clampFor(kind: WindowKind, rect: FloatRect, bounds: FloatViewport): FloatRect {
+function clampFor(kind: WindowKind, rect: FloatRect, bounds: FloatArea): FloatRect {
   return kind === 'canvas' ? clampCanvasRect(rect, bounds) : clampFloatRect(rect, bounds);
 }
 
@@ -296,7 +305,13 @@ export function resizeWindow(
   return { ...map, [id]: { ...entry, rect } };
 }
 
-/** Fill the surface; the second call (or the restore button) puts the box back. */
+/**
+ * Fill the surface; the second call (or the restore button) puts the box back.
+ *
+ * A detached window fills the *content* surface, so maximizing it leaves the
+ * app's own title strip and status bar uncovered instead of putting its corner
+ * buttons under the native caption buttons.
+ */
 export function toggleMaximize(map: WindowMap, id: string, space: WindowSpace): WindowMap {
   const entry = map[id];
   if (!entry) return map;
@@ -307,11 +322,13 @@ export function toggleMaximize(map: WindowMap, id: string, space: WindowSpace): 
       [id]: { ...entry, rect: clampFor(entry.kind, entry.restore, bounds), restore: undefined, minimized: false },
     };
   }
+  const x = entry.kind === 'detached' ? (bounds.left ?? 0) : 0;
+  const y = entry.kind === 'detached' ? (bounds.top ?? 0) : 0;
   return {
     ...map,
     [id]: {
       ...entry,
-      rect: { x: 0, y: 0, width: bounds.width, height: bounds.height },
+      rect: { x, y, width: bounds.width, height: bounds.height },
       restore: entry.rect,
       minimized: false,
     },

@@ -99,7 +99,7 @@ A module can be framed in three places without ever being loaded twice.
 | Mode | Where | Geometry |
 | --- | --- | --- |
 | Focus | the service route | fills the stage |
-| Detached | "Float this module" over any view | viewport pixels, only the title bar has to stay reachable |
+| Detached | "Float this module" over any view | content-surface pixels, clamped inside `.app-main` |
 | Workspace | the Workspace surface | canvas pixels, fully contained by the canvas |
 
 The stage owns every guest. A window is a record, not a copy:
@@ -117,10 +117,15 @@ is one fixed layer at `z-index: 25`, which is what keeps a Kryvex dialog above
 live service content.
 
 **Geometry.** A canvas window is clamped inside the canvas on every drag,
-resize and surface change, with a 380×280 minimum; a detached float keeps the
-older reachability rule so it can hang off-screen. Both are re-clamped on window
-resize, on a canvas resize and on a DPR change, because the persisted shape is
-CSS pixels.
+resize and surface change, with a 380×280 minimum. A detached float is clamped
+the same way inside the content surface the shell measured for `.app-main`
+(`ResizeObserver` in `src/App.tsx`, handed over as `windowSpace().viewport`), so
+a float can be neither dragged nor maximized under the title strip — the
+draggable region and the native caption buttons live there, and a title bar
+underneath them has no reachable controls. Both are re-clamped on window resize,
+on a canvas resize, when the surface changes and on a DPR change, because the
+persisted shape is CSS pixels. A floating module is drawn with an accent ring, so
+the state is legible without a label.
 
 **Getting a service onto the canvas.** The bar's *Add service* opens the usual
 dialog with the Workspace as its target, and a drag drops the same way: a pinned
@@ -134,6 +139,27 @@ drag reorders the row where it stands (a `move`) or opens it here (a `copy`), so
 it declares `copyMove`, and `serviceDropEffect()` in `src/lib/service-drag.ts`
 derives the canvas's request from what the source actually allows (falling back
 to `move` for a move-only source) instead of demanding `copy`.
+
+## Browser buttons and service history
+
+Kryvex has two navigation histories and keeps them apart: the shell's hash router
+switches modules, and every guest keeps its own Chromium session history inside
+its partition. A mouse Back or Forward reaches the window as the Windows app
+command `WM_APPCOMMAND`; until it was handled, the window's own session history
+took it and the hash router walked back to the previously visited module.
+`win.on('app-command')` in `electron/main.ts` now prevents that default and asks
+`stepServiceHistory()` to step the guest of the module that is in front — the
+shell reports it over `kryvex:services:active`, so the handler never infers it
+from the route. `Alt+Left`, `Alt+Right`, `BrowserBack` and `BrowserForward` take
+the same path: the shell stops the key in the capture phase and calls
+`kryvex:services:history`, which is what keeps a page from also acting on it.
+
+Steps are per guest, so switching modules never merges or overwrites a history.
+A module with nothing to go back to is a no-op rather than a fallback to service
+switching. One physical press can arrive twice (the app command plus a key event
+on some drivers), so the same direction inside `REPEAT_WINDOW_MS` (160 ms) is
+treated as the same press. The arithmetic lives in
+`electron/navigation-rules.ts` and is unit-tested.
 
 **One window per service, placed rather than re-opened.** `openWindow` is a
 no-op for a module that already has a record, which is right for opening a
@@ -660,6 +686,9 @@ is removed by the same switch, not by quitting.
 | `kryvex:browser:pending-urls` | renderer → main | shell sender only |
 | `kryvex:services:clear-session` | renderer → main | shell sender, `persist:svc-*` partition only |
 | `kryvex:services:notifications` | renderer → main | shell sender, boolean |
+| `kryvex:services:active` | renderer → main | shell sender, the `persist:svc-*` partition in front (or empty) |
+| `kryvex:services:hidden` | renderer → main | shell sender, partition + boolean; pause-while-hidden only |
+| `kryvex:services:history` | renderer → main | shell sender, `back` or `forward`; steps the front guest only |
 | `kryvex:attention` | renderer → main | shell sender, boolean; taskbar flash only |
 | `kryvex:browser:open-url` | main → renderer | validated http(s) URL |
 | `kryvex:downloads:changed` | main → renderer | display records only |

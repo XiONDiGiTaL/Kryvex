@@ -155,9 +155,13 @@ the dock's volume and loops when repeat is on.
 
 Play clears the intent before it touches the page, so nothing an earlier pause
 installed can cancel the playback the user asked for.
-Closing the guest (force-close, reload) drops the intent, because a service that
-is not running holds nothing. Repeat never restarts a clip that is explicitly
-paused.
+The intent belongs to the service, not to a document. A guest rebuilt by a
+reload, a crash, a parked frame or a force-close gets the lock back the moment it
+attaches, so closing and reopening a paused module comes back paused. Only the
+dock's Play, or a real gesture inside the page, clears it. Pause-while-hidden is
+not stored with it: it is re-reported by the shell from the view's own
+visibility, and it never survives the view being closed. Repeat never restarts a
+clip that is explicitly paused.
 
 **Limits:** pages that never set a Media Session and expose no video/audio
 element produce no dock entry. Spotify may report no duration; the dock then
@@ -166,6 +170,22 @@ for their duration if the site updates its metadata. Volume is applied to media
 elements, not to the site's own volume slider, and a page can replace its
 elements faster than a sample observes them; the capture-phase `play` listener
 is what keeps the chosen level applied to the next track.
+
+## Browser buttons
+
+Back and Forward on a mouse are the service's history, never the app's. Windows
+delivers them as `WM_APPCOMMAND`, which the window's session history used to
+consume: the press walked the shell's hash router back to the previous module
+instead of stepping the page. The window now handles the app command itself —
+`preventDefault()` plus `stepServiceHistory()` — and `Alt+Left`, `Alt+Right`,
+`BrowserBack` and `BrowserForward` go through the same call from the shell's
+capture-phase key handler.
+
+The step is taken on the guest of the module that is in front (reported over
+`kryvex:services:active`), so each module keeps the history its own partition
+built and switching modules never merges them. A module with nothing to go back
+to is a no-op: the handler never falls through to service switching. A press that
+arrives twice inside 160 ms is one press.
 
 ## Spotify ads (opt-in)
 

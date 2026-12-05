@@ -1623,7 +1623,11 @@ kbd {
   border: 1px solid var(--line);
   border-radius: 12px;
   overflow: hidden;
-  box-shadow: 0 26px 60px rgba(0, 0, 0, 0.45);
+  /* An accent ring says "this module is floating over the app", so the state
+     is legible without a label and without leaving the design language. */
+  box-shadow:
+    0 26px 60px rgba(0, 0, 0, 0.45),
+    0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent);
 }
 
 /* An idle stage stays invisible, but must not hide the window floating in it. */

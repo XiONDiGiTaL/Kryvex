@@ -96,7 +96,8 @@ import {
   type WindowMap,
   type WindowSpace,
 } from './lib/workspace';
-import type { ResizeDirection } from './lib/floating';
+import type { FloatArea, ResizeDirection } from './lib/floating';
+import { historyStepFromKey } from '../electron/navigation-rules';
 import { Assistant } from './views/Assistant';
 import {
   addVexiumSources,
@@ -617,16 +618,65 @@ export default function App() {
    * viewport stands in, and the clamp below pulls anything that lands outside
    * back in as soon as the real box arrives.
    */
+  /**
+   * The surface a floated module lives on: the app's content area, not the
+   * window.
+   *
+   * Kryvex owns the band above it (a draggable strip, and the native window
+   * buttons Windows paints over it) and the status bar below. A window whose
+   * title bar lands in either band cannot receive a real click at all, so its
+   * own close, minimize and dock buttons are dead while it covers them — the
+   * reported "floating service is stuck". Measuring the content area and
+   * clamping every float inside it is what keeps those controls reachable.
+   */
+  const mainRef = useRef<HTMLElement | null>(null);
+  const [contentBox, setContentBox] = useState<FloatArea | null>(null);
+  useEffect(() => {
+    const node = mainRef.current;
+    if (!node) return;
+    const measure = () => {
+      const box = node.getBoundingClientRect();
+      const next: FloatArea = {
+        left: Math.round(box.left),
+        top: Math.round(box.top),
+        width: Math.round(box.width),
+        height: Math.round(box.height),
+      };
+      setContentBox(current =>
+        current &&
+        current.left === next.left &&
+        current.top === next.top &&
+        current.width === next.width &&
+        current.height === next.height
+          ? current
+          : next,
+      );
+    };
+    measure();
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null;
+    observer?.observe(node);
+    window.addEventListener('resize', measure);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, []);
+
   const windowSpace = useCallback(
     (): WindowSpace => ({
-      viewport: { width: window.innerWidth, height: window.innerHeight },
+      viewport: contentBox ?? {
+        left: 0,
+        top: 0,
+        width: window.innerWidth,
+        height: window.innerHeight,
+      },
       canvas: canvas ? { width: canvas.width, height: canvas.height } : null,
       // The canvas is offset from the window by the sidebar and the header, so
       // a window dragged across the boundary needs the origin as well as the
       // size to be translated into the other surface's pixels.
       canvasBox: canvas ? { left: canvas.left, top: canvas.top } : null,
     }),
-    [canvas],
+    [canvas, contentBox],
   );
   const spaceRef = useRef(windowSpace);
   useEffect(() => {
@@ -699,6 +749,26 @@ export default function App() {
     },
     [pushToast, state.settings.home.notes, t],
   );
+
+  /**
+   * A mouse's back and forward buttons, when Windows delivers them here as a
+   * key event instead of a browser command to the window.
+   *
+   * Both roads end in the same place — one step through the module in front's
+   * own history — and neither may reach the shell's routes, which are what used
+   * to make "back" appear to switch services.
+   */
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const step = historyStepFromKey(event.key);
+      if (!step) return;
+      event.preventDefault();
+      const bridge = window.kryvex;
+      if (bridge) void bridge.serviceHistory(step).catch(() => false);
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, []);
 
   // A closed module cannot leave a window behind; the record goes with it. A
   // tool window has no service record to close, so it is not collected here:
@@ -1311,6 +1381,31 @@ export default function App() {
     ? state.services.find(service => service.id === route.serviceId)
     : undefined;
 
+  /**
+   * The module actually in front: the routed service, or the top float over
+   * whatever view is showing.
+   *
+   * It is what a browser Back belongs to. A floated module is in front of the
+   * app even though the route is not pointing at it, and a tool window on top
+   * means no service is in front at all — a step then goes nowhere instead of
+   * landing in a page the user is not looking at.
+   */
+  const frontService = useMemo(() => {
+    if (activeService) return activeService;
+    const floats = Object.entries(windows)
+      .filter(([, entry]) => entry.kind === 'detached' && !entry.minimized)
+      .sort((a, b) => a[1].z - b[1].z);
+    const top = floats[floats.length - 1];
+    if (!top) return null;
+    return state.services.find(service => service.id === top[0]) ?? null;
+  }, [activeService, state.services, windows]);
+
+  // The window needs to know which page a browser Back belongs to; only the
+  // shell knows which module is in front.
+  useEffect(() => {
+    window.kryvex?.serviceActive(frontService ? partitionFor(frontService.id) : '');
+  }, [frontService]);
+
   // Secret services that own a running process rather than a webview: the
   // shared lifecycle decides whether they keep running, pause or stop when the
   // user is looking somewhere else.
@@ -1662,7 +1757,7 @@ export default function App() {
         }}
       />
 
-      <main className={`app-main ${activeService ? 'is-service' : ''}`}>
+      <main ref={mainRef} className={`app-main ${activeService ? 'is-service' : ''}`}>
         <ServiceStage
           services={state.services}
           openIds={openIds}

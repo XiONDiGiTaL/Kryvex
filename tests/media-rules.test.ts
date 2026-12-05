@@ -56,6 +56,8 @@ describe('media sample sanitizing', () => {
       position: 13,
       duration: 210,
       locked: false,
+      lockPresent: false,
+      released: false,
     });
     expect(
       parseMediaSample({ playing: 'yes', position: -3, duration: Number.NaN }),
@@ -67,6 +69,8 @@ describe('media sample sanitizing', () => {
       position: 0,
       duration: 0,
       locked: false,
+      lockPresent: false,
+      released: false,
     });
   });
 });

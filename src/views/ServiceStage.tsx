@@ -561,6 +561,20 @@ function ServiceFrame({
   const pauseWhenInactive = service.persistence === 'pause';
 
   /*
+   * The media owner is told whether this module is parked. Pausing is then one
+   * decision in one place: a pause the user asked for and a park while hidden
+   * are different reasons, both are a real stop of the element, and neither one
+   * mutes the page.
+   */
+  useEffect(() => {
+    if (!isElectron) return;
+    const bridge = window.kryvex;
+    if (!bridge) return;
+    const partition = partitionFor(service.id);
+    void bridge.serviceHidden(partition, !visible && pauseWhenInactive).catch(() => false);
+  }, [isElectron, pauseWhenInactive, service.id, visible]);
+
+  /*
    * Window motion. A frame stays mounted for the whole session, so the animation
    * is driven by its own state rather than by remounting the guest: an entering
    * frame plays the open keyframes for exactly as long as they last, and a
@@ -995,7 +1009,6 @@ function ServiceFrame({
             partition={partitionFor(service.id)}
             allowPopups
             muted={service.muted}
-            paused={!visible && pauseWhenInactive}
             controller={controller}
             onSendToVexium={onSendToVexium}
             onActivity={entry => onActivity?.(service, entry)}

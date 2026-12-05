@@ -43,6 +43,26 @@ describe('floating service windows', () => {
     expect(clampFloatRect({ ...base, y: -50 }, viewport).y).toBe(0);
   });
 
+  it('keeps a window out of the chrome above it', () => {
+    // The app's own content surface: below the draggable title strip and above
+    // the status bar. A window parked in the strip could never be clicked.
+    const content = { left: 96, top: 52, width: 1344, height: 796 };
+    const rect = defaultFloatRect(content);
+    expect(rect.y).toBeGreaterThanOrEqual(content.top);
+    expect(rect.x + rect.width).toBeLessThanOrEqual(content.left + content.width);
+    expect(rect.y + rect.height).toBeLessThanOrEqual(content.top + content.height);
+
+    expect(clampFloatRect({ ...rect, y: -400 }, content).y).toBe(content.top);
+    expect(clampFloatRect({ ...rect, y: 99_999 }, content).y).toBe(
+      content.top + content.height - MIN_VISIBLE_Y,
+    );
+    // It may still hang over the sidebar, as long as it can be grabbed.
+    expect(clampFloatRect({ ...rect, x: -400 }, content).x).toBe(-400);
+    expect(clampFloatRect({ ...rect, x: -99_999 }, content).x).toBe(
+      content.left + MIN_VISIBLE_X - rect.width,
+    );
+  });
+
   it('refuses a window smaller than the minimum', () => {
     const rect = clampFloatRect({ x: 10, y: 10, width: 20, height: 10 }, viewport);
     expect(rect.width).toBe(MIN_FLOAT_WIDTH);

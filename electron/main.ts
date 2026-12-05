@@ -33,6 +33,12 @@ import { ensureBrowserIdentity, settleUserAgent } from './identity';
 import { link } from './link';
 import { localModel } from './local-model';
 import { media } from './media';
+import {
+  canStep,
+  historyStepFromAppCommand,
+  isRepeat,
+  type ServiceHistoryStep,
+} from './navigation-rules';
 import { modelManager } from './model-download';
 import { notifications } from './notifications';
 import { partyAttachWindow, partyInit, registerPartyIpc } from './party';
@@ -132,6 +138,68 @@ let mainWindow: BrowserWindow | null = null;
 // this instead of reading `mainWindow.webContents`, which throws once the
 // window has been destroyed.
 let shellContents: WebContents | null = null;
+
+/**
+ * The service the shell currently has in front, as a partition.
+ *
+ * A browser Back belongs to that page's own history. The window cannot work out
+ * which module is in front by itself — several guests are mounted at once and
+ * only the shell knows which one is being looked at — so it reports it here.
+ */
+let activeServicePartition = '';
+/** When the last back or forward step was taken, so one press counts once. */
+let lastHistoryStep = { at: 0, step: '' as ServiceHistoryStep | '' };
+
+/** Every guest page belonging to one service partition. */
+function serviceGuests(partition: string): WebContents[] {
+  if (!partition) return [];
+  const guests: WebContents[] = [];
+  for (const contents of webContents.getAllWebContents()) {
+    try {
+      if (contents.isDestroyed() || contents.getType() !== 'webview') continue;
+      if (serviceSessions.partitionFor(contents) === partition) guests.push(contents);
+    } catch {
+      /* a guest that vanished mid-scan needs nothing */
+    }
+  }
+  return guests;
+}
+
+/**
+ * Steps the page in front through its own history.
+ *
+ * This is deliberately the *only* thing a browser back does here: the shell's
+ * routes (Home, Services, one module in front) are application navigation and
+ * must never be reached from a page-level control. A page with nothing to go
+ * back to is where a browser does nothing at all; nothing falls through to a
+ * service switch.
+ *
+ * One press can arrive twice — as the window's app command and as a key event
+ * in the focused page — so a repeat inside the window is dropped.
+ */
+function stepServiceHistory(step: ServiceHistoryStep): boolean {
+  const now = Date.now();
+  if (lastHistoryStep.step === step && isRepeat(now, lastHistoryStep.at)) return false;
+  const guest = serviceGuests(activeServicePartition).find(item => {
+    try {
+      return canStep(step, {
+        canGoBack: item.navigationHistory.canGoBack(),
+        canGoForward: item.navigationHistory.canGoForward(),
+      });
+    } catch {
+      return false;
+    }
+  });
+  if (!guest) return false;
+  lastHistoryStep = { at: now, step };
+  try {
+    if (step === 'back') guest.navigationHistory.goBack();
+    else guest.navigationHistory.goForward();
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * The Whisper server Lexium can install and run on this machine.
@@ -511,6 +579,17 @@ function createWindow(): BrowserWindow {
   // A new message flashes the taskbar button; looking at the window stops it.
   win.on('focus', () => win.flashFrame(false));
 
+  // A mouse back or forward button is the page's own history, never the app's.
+  // Windows delivers it as a browser command; without this handler the window's
+  // own session history takes it, and the shell's hash router walks back to the
+  // service the user visited before.
+  win.on('app-command', (event, command) => {
+    const step = historyStepFromAppCommand(command);
+    if (!step) return;
+    event.preventDefault();
+    stepServiceHistory(step);
+  });
+
   const contents = win.webContents;
   shellContents = contents;
   // The capture preview hands the user back here for "New capture".
@@ -882,6 +961,25 @@ function registerIpc(): void {
   ipcMain.handle('kryvex:services:policy', (event, partition: unknown, policy: unknown) => {
     if (!isShellSender(event)) return false;
     return serviceSessions.setPolicy(partition, policy);
+  });
+  // Which module is in front. The shell owns the route, so it is the only place
+  // that knows; the window needs it to send a browser Back to the right page.
+  ipcMain.on('kryvex:services:active', (event, partition: unknown) => {
+    if (!isShellSender(event)) return;
+    activeServicePartition = typeof partition === 'string' ? partition : '';
+  });
+  // The same step, reported by the shell when the key event reaches the page
+  // instead of the window. The window de-duplicates the two reports.
+  ipcMain.handle('kryvex:services:history', (event, step: unknown) => {
+    if (!isShellSender(event)) return false;
+    if (step !== 'back' && step !== 'forward') return false;
+    return stepServiceHistory(step);
+  });
+  // Pause-while-hidden is the shell's policy, and the media owner applies it as
+  // a real pause. Visibility is a fact about the view, so the shell reports it.
+  ipcMain.handle('kryvex:services:hidden', (event, partition: unknown, hidden: unknown) => {
+    if (!isShellSender(event)) return false;
+    return media.setHidden(partition, hidden === true);
   });
   // Screen capture. The renderer sends base64 and gets a path back; it never
   // chooses where to write, and the dialog is the only way a file is created.

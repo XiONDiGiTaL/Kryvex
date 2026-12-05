@@ -72,10 +72,12 @@ interface WebviewProps {
    * popup tab. Without it Electron refuses the popup before that policy runs.
    */
   allowPopups?: boolean;
-  /** Per-module mute switch: the page keeps its own audio state. */
+  /**
+   * Per-module mute switch: the page keeps its own audio state. This is a mute
+   * and nothing else — pausing is owned by the main process, which is the only
+   * party that knows a pause is the user's, and which never mutes instead.
+   */
   muted?: boolean;
-  /** Pause media while another view is in front (service persistence). */
-  paused?: boolean;
   /**
    * Turns on Send to Vexium for this page. The capture reads only the live
    * selection or the visible page text, and only after an explicit action:
@@ -161,7 +163,6 @@ export function Webview({
   controller,
   allowPopups = false,
   muted = false,
-  paused = false,
   onSendToVexium,
   onActivity,
   onNavigate,
@@ -360,53 +361,27 @@ export function Webview({
   }, []);
 
   // A guest attaches its audio output later than the React element exists, so
-  // every policy is re-applied on dom-ready instead of only on prop changes.
+  // the mute switch is re-applied on dom-ready instead of only on a prop change.
+  //
+  // Pausing deliberately does not live here. Two owners of one pause is how a
+  // user's Pause could be unmuted by a view coming back, and a service set to
+  // pause while hidden was muted rather than stopped. The main process owns
+  // both the explicit pause and that policy, writes them into the same lock the
+  // page carries, and keeps them apart. This element only reports it.
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
     const apply = () => {
       try {
-        el.setAudioMuted(Boolean(muted) || Boolean(paused));
+        el.setAudioMuted(Boolean(muted));
       } catch {
         /* the guest may be between navigations */
-      }
-      // A one-off pause misses the next autoplaying clip on a feed. Installing
-      // a capture-phase `play` guard keeps new media paused until the module is
-      // brought back to the front; it is removed when the view becomes active.
-      try {
-        void el
-          .executeJavaScript(
-            `(() => {
-               const KEY = '__kryvexMediaPaused';
-               if (${paused}) {
-                 window[KEY] = true;
-                 document.querySelectorAll('video, audio').forEach(media => media.pause());
-                 if (!window.__kryvexPauseGuard) {
-                   window.__kryvexPauseGuard = event => {
-                     if (event.target && typeof event.target.pause === 'function') event.target.pause();
-                   };
-                   document.addEventListener('play', window.__kryvexPauseGuard, true);
-                 }
-               } else if (window[KEY]) {
-                 window[KEY] = false;
-                 if (window.__kryvexPauseGuard) {
-                   document.removeEventListener('play', window.__kryvexPauseGuard, true);
-                   window.__kryvexPauseGuard = null;
-                 }
-               }
-               return true;
-             })()`,
-          )
-          .catch(() => undefined);
-      } catch {
-        // Electron throws synchronously if the guest has not attached yet;
-        // the dom-ready listener above runs this again once it has.
       }
     };
     apply();
     el.addEventListener('dom-ready', apply);
     return () => el.removeEventListener('dom-ready', apply);
-  }, [muted, paused]);
+  }, [muted]);
 
   /**
    * The per-service stylesheet.

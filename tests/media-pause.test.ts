@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   controlScript,
   dockGuardScript,
+  mergeMediaSamples,
   needsPauseLock,
   nextPauseIntent,
   parseMediaSample,
@@ -282,10 +283,23 @@ describe('pause intent', () => {
     expect(nextPauseIntent(true, sampleOf({ playing: true, locked: true }))).toBe(true);
   });
 
-  it('is dropped when the page played again with no lock in place', () => {
-    expect(nextPauseIntent(true, sampleOf({ playing: true, locked: false }))).toBe(false);
-    // A silent page that lost its lock keeps the intent: it is re-written.
+  it('is kept when a rebuilt document started playing without the lock', () => {
+    // A navigation makes a new document with no lock in it, and a player
+    // resumes there on its own. That is not the user resuming: dropping the
+    // intent here is how an explicit pause used to evaporate on the way through
+    // a service, so the lock is written again instead.
+    expect(nextPauseIntent(true, sampleOf({ playing: true, locked: false }))).toBe(true);
     expect(nextPauseIntent(true, sampleOf({ playing: false, locked: false }))).toBe(true);
+  });
+
+  it('is dropped only when the page itself let go', () => {
+    expect(
+      nextPauseIntent(true, sampleOf({ playing: true, lockPresent: true, released: true })),
+    ).toBe(false);
+    // A page still held by its own pause has not released anything.
+    expect(
+      nextPauseIntent(true, sampleOf({ playing: false, lockPresent: true, released: false })),
+    ).toBe(true);
   });
 
   it('is never invented for a service that was not paused', () => {
@@ -296,6 +310,88 @@ describe('pause intent', () => {
   it('asks for the lock only when the page does not have it', () => {
     expect(needsPauseLock(true, sampleOf({ playing: false, locked: false }))).toBe(true);
     expect(needsPauseLock(true, sampleOf({ playing: false, locked: true }))).toBe(false);
+  });
+});
+
+describe('automatic pause', () => {
+  it('holds a parked service without becoming the user\u2019s pause', async () => {
+    const page = new FakePage();
+    const media = page.addMedia();
+    media.play();
+
+    expect(await page.evaluate(pauseLockScript(false, true))).toBe(true);
+    expect(media.paused).toBe(true);
+    const lock = page.window.__kryvexMediaPause as {
+      on: boolean;
+      explicit: boolean;
+      auto: boolean;
+    };
+    expect(lock.auto).toBe(true);
+    expect(lock.explicit).toBe(false);
+
+    // The service came back to the front: only the policy is lifted, and
+    // whatever the page does next is its own business again.
+    expect(await page.evaluate(pauseLockScript(false, false))).toBe(false);
+    media.play();
+    expect(media.paused).toBe(false);
+  });
+
+  it('survives a resume inside the page, because the service is still hidden', async () => {
+    const page = new FakePage();
+    const media = page.addMedia();
+    await page.evaluate(pauseLockScript(true, true));
+
+    // A real click in the page is the user asking for sound; it ends the
+    // explicit pause and leaves the park alone.
+    page.gesture('pointerdown');
+    media.play();
+    expect(media.paused).toBe(true);
+    const lock = page.window.__kryvexMediaPause as { explicit: boolean; auto: boolean };
+    expect(lock.explicit).toBe(false);
+    expect(lock.auto).toBe(true);
+  });
+
+  it('cannot lift a pause the user asked for', async () => {
+    const page = new FakePage();
+    const media = page.addMedia();
+    await page.evaluate(pauseLockScript(true, true));
+    // The service is shown again; the user's own pause is untouched.
+    await page.evaluate(pauseLockScript(true, false));
+    media.play();
+    expect(media.paused).toBe(true);
+    expect((page.window.__kryvexMediaPause as { on: boolean }).on).toBe(true);
+  });
+
+  it('releases a parked page without touching what is playing', async () => {
+    const page = new FakePage();
+    const media = page.addMedia();
+    media.play();
+    await page.evaluate(pauseLockScript(false, true));
+    const parkCalls = media.pauseCalls;
+    expect(media.paused).toBe(true);
+    // The service comes back: the hold is released and nothing is paused again.
+    await page.evaluate(pauseLockScript(false, false));
+    expect(media.pauseCalls).toBe(parkCalls);
+    media.play();
+    expect(media.paused).toBe(false);
+  });
+});
+
+describe('a module is several documents', () => {
+  it('takes playback from any frame and the lock from all of them', () => {
+    const merged = mergeMediaSamples([
+      sampleOf({ title: 'Top page', playing: false, locked: false, lockPresent: true, released: true }),
+      sampleOf({ title: 'Embedded player', playing: true, locked: true, duration: 90 }),
+    ]);
+    expect(merged?.playing).toBe(true);
+    expect(merged?.locked).toBe(true);
+    expect(merged?.title).toBe('Embedded player');
+    expect(merged?.duration).toBe(90);
+    expect(merged?.released).toBe(true);
+  });
+
+  it('has no answer when no document reported one', () => {
+    expect(mergeMediaSamples([])).toBeNull();
   });
 });
 
@@ -312,6 +408,7 @@ describe('lock-aware scripts', () => {
       controlScript('https://example.com', 'pause'),
       pauseLockScript(true),
       pauseLockScript(false),
+      pauseLockScript(false, true),
     ]) {
       const factory = new Function(`return ${script}`);
       expect(typeof factory).toBe('function');

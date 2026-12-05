@@ -299,6 +299,17 @@ const api = {
     partition: string,
     policy: { notifications: boolean; muted: boolean },
   ): Promise<boolean> => ipcRenderer.invoke('kryvex:services:policy', partition, policy),
+  // Which module is in front, so a browser Back can be sent to that page's own
+  // history instead of to the application's route.
+  serviceActive: (partition: string): void => {
+    ipcRenderer.send('kryvex:services:active', partition);
+  },
+  serviceHistory: (step: 'back' | 'forward'): Promise<boolean> =>
+    ipcRenderer.invoke('kryvex:services:history', step),
+  // Pause-while-hidden is applied by the media owner as a real pause, so the
+  // shell only reports that a view is hidden, never mutes or pauses it itself.
+  serviceHidden: (partition: string, hidden: boolean): Promise<boolean> =>
+    ipcRenderer.invoke('kryvex:services:hidden', partition, hidden),
   weatherLookup: (city: string, unit: 'c' | 'f'): Promise<unknown> =>
     ipcRenderer.invoke('kryvex:weather:lookup', city, unit),
   weatherAt: (latitude: number, longitude: number, unit: 'c' | 'f'): Promise<unknown> =>
