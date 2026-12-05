@@ -93,6 +93,20 @@ The release workflow is [`.github/workflows/release.yml`](../.github/workflows/r
    pnpm verify:updater
    ```
 
+   The portable half of the update path has its own case, run against the
+   previous release's Portable EXE:
+
+   ```bash
+   node scripts/verify-self-update.cjs --portable "release\Kryvex-Portable-<previous>-x64.exe"
+   ```
+
+   It launches that packaged build, so `PORTABLE_EXECUTABLE_FILE` is set by the
+   launcher rather than by the harness, and asserts the four things a release can
+   break silently: the older build is offered the newest version, the Portable
+   asset (not the Setup installer) is what comes down, its digest is the one the
+   release publishes, and handing the file over neither quits the app nor
+   reinstalls anything. It writes its own report to `.tmp-self-update/`.
+
 3. Capture the installer wizard and archive it beside the release record. The
    wizard is the installer's own native dialog, so this has to run on Windows,
    and it must be pointed at the EXE you just built:

@@ -18,6 +18,12 @@
  *   node scripts/verify-self-update.cjs --installer <p> capture this installer
  *   node scripts/verify-self-update.cjs --no-app        skip the app, wizard only
  *   node scripts/verify-self-update.cjs --exe <path>    use another installation
+ *   node scripts/verify-self-update.cjs --portable <p>  prove the portable path
+ *                                                       with this Portable EXE:
+ *                                                       offered the release,
+ *                                                       downloads the Portable
+ *                                                       asset, verified, no
+ *                                                       self-replace
  *   node scripts/verify-self-update.cjs --archive       copy the capture into
  *                                                       docs/media/releases/
  *                                                       <version>-wizard/ for
@@ -132,9 +138,11 @@ async function releaseInfo() {
     const match = /^([0-9a-f]{64})\s+\*?(\S+)$/.exec(line.trim());
     if (match) checksums.set(match[2], match[1]);
   }
+  const version = String(release.tag_name || '').replace(/^v/, '');
   return {
-    version: String(release.tag_name || '').replace(/^v/, ''),
-    setup: asset('Kryvex-Setup-' + String(release.tag_name).replace(/^v/, '') + '-x64.exe'),
+    version,
+    setup: asset(`Kryvex-Setup-${version}-x64.exe`),
+    portable: asset(`Kryvex-Portable-${version}-x64.exe`),
     checksums,
     url: release.html_url,
   };
@@ -480,14 +488,217 @@ async function stopNewApps(before) {
   return added;
 }
 
+/* ---------------------------------------------------------------- portable */
+
+/**
+ * Closes the File Explorer windows a reveal opened, matched by the folder they
+ * show. Only ever called with the disposable profile's own updates directory.
+ */
+function closeExplorerWindows(folder) {
+  const escaped = folder.replace(/'/g, "''");
+  const script = [
+    "$ErrorActionPreference = 'SilentlyContinue'",
+    `$wanted = '${escaped}'`,
+    "$closed = 0",
+    '(New-Object -ComObject Shell.Application).Windows() | ForEach-Object {',
+    '  try { $path = $_.Document.Folder.Self.Path } catch { return }',
+    '  if ($path -eq $wanted) { try { $_.Quit(); $closed += 1 } catch { } }',
+    '}',
+    'Write-Output $closed',
+  ].join('; ');
+  const result = spawnSyncSafe(['powershell.exe', '-NoProfile', '-Command', script]);
+  return Number((result.stdout || '0').trim());
+}
+
+/**
+ * The portable half of the update path, against the real Portable EXE.
+ *
+ * A portable build detects itself from `PORTABLE_EXECUTABLE_FILE`, which the
+ * packaged launcher sets, so this has to launch the artifact rather than point
+ * the harness at an unpacked build: a simulated environment would prove the
+ * harness, not the app.
+ *
+ * Four things are asserted, because they are the four a release can break
+ * without anything else noticing: an older build is offered the new version, the
+ * Portable asset (not the Setup installer) is what comes down, its digest is the
+ * one the release publishes, and handing the file over neither quits the app nor
+ * reinstalls anything.
+ */
+async function runPortable(exe, release) {
+  const versionBefore = productVersion(exe);
+  report.portable = { exe, versionBefore };
+  console.log(`portable: ${exe} (${versionBefore || 'no version resource'})`);
+
+  check(
+    'the Portable EXE is a packaged build with a version resource',
+    Boolean(versionBefore),
+    versionBefore || 'none',
+  );
+  check(
+    'the Portable EXE is older than the published release',
+    Boolean(versionBefore) && !sameVersion(versionBefore, release.version),
+    `${versionBefore} vs ${release.version}`,
+  );
+  if (!release.portable) throw new Error(`the release has no Portable asset for ${release.version}`);
+
+  const child = launchApp(exe);
+  const started = Date.now();
+  let cdp = null;
+  try {
+    const page = await target();
+    cdp = await connect(page.webSocketDebuggerUrl);
+    const waitFor = async (expression, label, attempts = 400) => {
+      for (let attempt = 0; attempt < attempts; attempt += 1) {
+        const value = await cdp.evaluate(expression);
+        if (value) return value;
+        await sleep(250);
+      }
+      throw new Error(`timed out waiting for ${label}`);
+    };
+
+    await waitFor(`Boolean(document.querySelector('.app-header'))`, 'the shell');
+    const running = await cdp.evaluate('window.kryvex.appInfo()');
+    report.portable.appInfo = running;
+    check(
+      'the running portable build reports the EXE it was launched from',
+      Boolean(running) && sameVersion(running.version, versionBefore),
+      `${running && running.version}`,
+    );
+
+    await cdp.evaluate(`window.location.hash = '#/settings'; true;`);
+    await waitFor(`Boolean(document.querySelector('#updates'))`, 'the Updates panel');
+    report.portable.before = await cdp.evaluate(PANEL);
+
+    await clickButton(cdp, 'Check for updates');
+    const terminal = await waitFor(
+      `(() => {
+        const status = document.querySelector('#updates .update-status');
+        if (!status) return null;
+        const phase = [...status.classList].find(name => name.startsWith('is-'));
+        return ['is-available', 'is-current', 'is-error'].includes(phase) ? phase : null;
+      })()`,
+      'a settled portable update check',
+    );
+    await sleep(400);
+    const offered = await cdp.evaluate(PANEL);
+    report.portable.offered = offered;
+    check(
+      'the portable build is offered the published version',
+      terminal === 'is-available' && offered.title.includes(release.version),
+      terminal === 'is-available' ? offered.title : `${terminal}: ${offered.title}`,
+    );
+    check(
+      'the offer does not pretend a portable build can install itself',
+      !offered.buttons.some(label => /install/i.test(label)),
+      offered.buttons.join(' | '),
+    );
+    if (terminal !== 'is-available') throw new Error(`the portable offer was ${terminal}: ${offered.title}`);
+
+    await clickButton(cdp, 'Download update');
+    let ready = null;
+    for (let attempt = 0; attempt < 2400; attempt += 1) {
+      const state = await cdp.evaluate(PANEL);
+      if (state.phase === 'is-ready') {
+        ready = state;
+        break;
+      }
+      if (state.phase === 'is-error') throw new Error(`portable download failed: ${state.title}`);
+      await sleep(500);
+    }
+    if (!ready) throw new Error('the portable download never reported ready');
+    report.portable.ready = ready;
+    console.log(`portable ready: ${ready.title}`);
+
+    const updatesDir = path.join(profile, 'Kryvex', 'updates');
+    const files = fs.existsSync(updatesDir)
+      ? fs.readdirSync(updatesDir).filter(name => name.endsWith('.exe'))
+      : [];
+    const downloaded = files
+      .map(name => path.join(updatesDir, name))
+      .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)[0];
+    if (!downloaded) throw new Error('the app reported ready but wrote no file');
+    const name = path.basename(downloaded);
+    const digest = sha256(downloaded);
+    const expected = release.checksums.get(name);
+    report.portable.download = {
+      file: downloaded,
+      name,
+      bytes: fs.statSync(downloaded).size,
+      sha256: digest,
+      expected: expected || null,
+    };
+    check(
+      'the portable build downloaded the Portable asset, not the installer',
+      name === release.portable.name,
+      `${name} (release publishes ${release.portable.name})`,
+    );
+    check(
+      'the downloaded Portable artifact matches the published checksum',
+      Boolean(expected) && digest === expected,
+      `${name} ${fs.statSync(downloaded).size} B`,
+    );
+    check(
+      'the ready state offers the file for a manual swap, not an install',
+      ready.buttons.some(label => /Show downloaded file/i.test(label)) &&
+        !ready.buttons.some(label => /Install and restart/i.test(label)),
+      ready.buttons.join(' | '),
+    );
+
+    // The portable action must hand the file over and nothing else: no quit, no
+    // installer, no reinstall, and the version the app reports stays put.
+    await clickButton(cdp, 'Show downloaded file');
+    await sleep(2500);
+    const afterReveal = await cdp.evaluate(PANEL);
+    report.portable.afterReveal = afterReveal;
+    check(
+      'handing over the file does not quit the portable app',
+      child.exitCode === null,
+      child.exitCode === null ? 'still running' : `exited ${child.exitCode}`,
+    );
+    check(
+      'handing over the file leaves the running version alone',
+      sameVersion((await cdp.evaluate('window.kryvex.appInfo()')).version, versionBefore),
+      `${versionBefore}`,
+    );
+    check(
+      'the panel stays in its ready state after the handover',
+      afterReveal.phase === 'is-ready',
+      afterReveal.phase,
+    );
+    check(
+      'the verified file is still on disk for the manual swap',
+      fs.existsSync(downloaded) && sha256(downloaded) === digest,
+      name,
+    );
+    report.portable.explorerClosed = closeExplorerWindows(updatesDir);
+    report.portable.seconds = Math.round((Date.now() - started) / 1000);
+  } finally {
+    try {
+      if (cdp) await cdp.evaluate('window.close(); true;');
+    } catch {
+      /* already gone */
+    }
+    await sleep(2000);
+    if (child.exitCode === null) {
+      child.kill();
+      await Promise.race([
+        new Promise(resolve => child.once('exit', resolve)),
+        sleep(8000),
+      ]);
+    }
+    report.portable.closed = child.exitCode !== null;
+  }
+}
+
 /* -------------------------------------------------------------------- main */
 
 (async () => {
   const before = kryvexPids();
-  const exe = flag('no-app') ? null : installedExe();
+  const portableExe = option('portable') ? path.resolve(option('portable')) : null;
   const wizardOnly = flag('no-app');
+  const exe = wizardOnly || portableExe ? null : installedExe();
 
-  if (!wizardOnly) {
+  if (!wizardOnly && !portableExe) {
     const stat = fs.statSync(exe);
     report.installation = {
       exe,
@@ -510,7 +721,7 @@ async function stopNewApps(before) {
   let installerToCapture = requestedInstaller ? path.resolve(requestedInstaller) : undefined;
   let versionAfter = null;
 
-  if (!wizardOnly) {
+  if (!wizardOnly && !portableExe) {
     const child = launchApp(exe);
     let cdp = null;
     try {
@@ -650,6 +861,12 @@ async function stopNewApps(before) {
       report.installation.fileNote =
         'NSIS restores archive timestamps, so these file times are informational.';
     }
+  }
+
+  // The portable path shares the feed, the download and the verification with
+  // the installed one, and differs exactly where it replaces nothing.
+  if (portableExe) {
+    await runPortable(portableExe, release);
   }
 
   // A wizard run with no install in front of it: reinstall the current release
