@@ -28,6 +28,25 @@ mark use the name. The identity is fully tokenized, so a rename is cheap. No
 domain purchase, store listing or paid brand spend without counsel clearance.
 See `docs/ENGINEERING_DECISIONS.md` (ED-002). Gatherium is the fallback name.
 
+## Prepared (2026-12-05, 0.9.6-hotfix.1)
+
+`package.json` is at **0.9.6-hotfix.1**, its record exists and its installer
+wizard capture is committed, but nothing is published: no tag has been pushed.
+`main` carries this version; `releases/latest` still answers `v0.9.6`.
+
+The batch is three reported defects, each fixed at the layer it belongs to
+instead of per service. Pause had two owners and lost its intent when a parked
+module came back as a new guest, so a service could resume itself; the main
+process is now the only owner. Floats were clamped to the viewport, so one could
+sit under the title band with its own controls unreachable; they clamp to the
+measured content surface now. The mouse Back button was answered by the shell's
+router and switched modules; it steps the front service's own history now. Full
+record: [RELEASE_0.9.6-hotfix.1.md](docs/RELEASE_0.9.6-hotfix.1.md).
+
+`pnpm typecheck`, `pnpm test`, `pnpm build`, the i18n audit and the service UX
+harness were run on the Windows machine that prepared this record, and all pass.
+Nothing is live until the `v0.9.6-hotfix.1` tag runs the Release workflow.
+
 ## Released (2026-12-04, 0.9.6)
 
 The `v0.9.6` tag ran the Release workflow and published a stable
